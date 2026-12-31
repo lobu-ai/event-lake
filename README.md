@@ -122,3 +122,7 @@ Alternatively set CHROME_PATH to a local Chromium executable, or run `npm test -
 ## Related measurements
 
 [Our separate benchmark](https://github.com/lobu-ai/s3-tables-benchmark) used 100 million synthetic events generated in Athena and smaller API write pilots. It used a different schema. Those are not performance or cost measurements of this starter. See [when to give a JSON field its own column](https://lobu.ai/blog/s3-tables-json-column/) for a measured optimization.
+
+## License
+
+Lobu Event Lake is available under the [Apache License 2.0](LICENSE), the same license as [Lobu](https://github.com/lobu-ai/lobu).
