@@ -1,8 +1,5 @@
 import { useMemo, useState } from "react";
-import { lifecycle, paths, stickiness } from "./metrics.ts";
-import type { LakeEvent } from "./source.ts";
-
-type Selection = { events: LakeEvent[]; event: string };
+import type { Insight } from "./remote.ts";
 const colors = ["#3461df", "#159477", "#7b55cc", "#e97937"];
 const number = (n: number) => n.toLocaleString("en-US");
 const amount = (n: number, one: string, many = one + "s") =>
@@ -43,7 +40,7 @@ const css = `
 }
 `;
 
-type Routes = ReturnType<typeof paths>;
+type Routes = NonNullable<Insight["paths"]>;
 type Node = {
   name: string;
   x: number;
@@ -112,8 +109,7 @@ function shortName(name: string) {
   return chars.length > max ? chars.slice(0, max - 1).join("") + "…" : name;
 }
 
-export function Paths({ events, event }: Selection) {
-  const routes = useMemo(() => paths(events, event), [events, event]);
+export function Paths({ routes }: { routes: Routes }) {
   const { total, height, nodes, ribbons, scale } = useMemo(
     () => flowLayout(routes),
     [routes],
@@ -427,21 +423,18 @@ function Bars({
   );
 }
 
-export function Stickiness({ events, event }: Selection) {
-  const distribution = useMemo(
-    () => stickiness(events, event),
-    [events, event],
-  );
+export function Stickiness({
+  distribution,
+}: {
+  distribution: NonNullable<Insight["stickiness"]>;
+}) {
   const people = distribution.reduce((sum, r) => sum + r.people, 0);
   const byDay = new Map(distribution.map((r) => [r.days, r.people]));
-  const rows = Array.from(
-    { length: distribution.at(-1)?.days ?? 0 },
-    (_, i) => ({
-      tick: String(i + 1),
-      label: amount(i + 1, "active day"),
-      values: [byDay.get(i + 1) ?? 0],
-    }),
-  );
+  const rows = Array.from({ length: Math.max(0, ...byDay.keys()) }, (_, i) => ({
+    tick: String(i + 1),
+    label: amount(i + 1, "active day"),
+    values: [byDay.get(i + 1) ?? 0],
+  }));
   return (
     <section className="panel behavior">
       <style>{css}</style>
@@ -469,15 +462,10 @@ const stages = [
 ];
 
 export function Lifecycle({
-  events,
-  event,
-  start,
-  end,
-}: Selection & { start: number; end: number }) {
-  const data = useMemo(
-    () => lifecycle(events, event, start, end),
-    [events, event, start, end],
-  );
+  data,
+}: {
+  data: NonNullable<Insight["lifecycle"]>;
+}) {
   const rows = data.map((r) => ({
     label: r.day,
     tick: r.day.slice(5),
@@ -488,7 +476,7 @@ export function Lifecycle({
       <style>{css}</style>
       <h2>Lifecycle</h2>
       <p className="muted">
-        New people appear for the first time in the loaded history. Returning
+        New people appear for the first time in the available history. Returning
         people were active yesterday. Resurrected people came back after a gap.
       </p>
       <Bars kind="lifecycle" rows={rows} series={stages} axis="Date (UTC)" />

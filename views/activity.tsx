@@ -1,6 +1,7 @@
 import { defineView, useParams } from "@lobu/views";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useExplorer, type LakeEvent } from "./source.ts";
+import { ContextBar, Icon, colors } from "./charts.tsx";
 import { styles } from "./styles.ts";
 
 export const view = defineView({
@@ -19,6 +20,12 @@ const labels = {
   Persons: "Person",
   Groups: "Group",
   Sessions: "Session",
+};
+const glyph = {
+  Events: "event",
+  Persons: "people",
+  Groups: "accounts",
+  Sessions: "sessions",
 };
 const size = 12;
 const day = 86_400_000;
@@ -108,6 +115,19 @@ function Link({
         open(tab, event);
       }}
     >
+      <span
+        className="act-icon"
+        aria-hidden="true"
+        style={{
+          color:
+            colors[
+              Array.from(value).reduce((a, b) => a + b.charCodeAt(0), 0) %
+                colors.length
+            ],
+        }}
+      >
+        <Icon name={glyph[tab]} size={13} />
+      </span>
       {value}
     </button>
   );
@@ -145,12 +165,18 @@ function Detail({
     >
       <div className="act-flex">
         {back ? (
-          <button onClick={back}>Back</button>
+          <button className="small" onClick={back}>
+            <Icon name="back" size={13} />
+            Back
+          </button>
         ) : (
-          <span className="muted">{labels[tab]} details</span>
+          <strong className="pair">
+            <Icon name={glyph[tab]} size={15} />
+            {labels[tab]} details
+          </strong>
         )}
-        <button aria-label="Close details" onClick={close}>
-          Close
+        <button className="sq small" aria-label="Close details" onClick={close}>
+          <Icon name="close" size={15} />
         </button>
       </div>
       <h2 tabIndex={-1} ref={heading}>
@@ -201,6 +227,14 @@ function Detail({
                   </dd>
                 </>
               )}
+              {tab !== "Groups" && (
+                <>
+                  <dt>Last channel</dt>
+                  <dd>{last.channel || "—"}</dd>
+                  <dt>Last plan</dt>
+                  <dd>{last.plan || "—"}</dd>
+                </>
+              )}
               <dt>First event</dt>
               <dd>{humanTime.format(first.at)}</dd>
               <dt>Latest event</dt>
@@ -233,18 +267,32 @@ function Detail({
 }
 
 export default function Activity() {
-  const { events, loading, error, limited, refetch } = useExplorer();
+  const [params] = useParams();
+  const person =
+    typeof params.person === "string" && /^[a-f0-9]{16}$/.test(params.person)
+      ? params.person
+      : "";
+  const [term, setTerm] = useState(person);
+  const { events, loading, error, limited, refetch, source } = useExplorer(
+    false,
+    term === person ? person : "",
+  );
+  const [sort, order] = useState<{ key: "at" | "count"; desc: boolean }>({
+    key: "at",
+    desc: true,
+  });
+  const [channel, setChannel] = useState("");
+  const [plan, setPlan] = useState("");
   const [tab, setTab] = useState<Tab>("Events");
-  const [term, setTerm] = useState("");
   const [name, setName] = useState("");
   const [days, setDays] = useState(0);
   const [page, setPage] = useState(0);
   const [path, setPath] = useState<Item[]>([]);
-  const [params] = useParams();
-  const person = typeof params.person === "string" ? params.person : "";
   useEffect(() => {
     if (!/^[a-f0-9]{16}$/.test(person)) return;
     setTab("Persons");
+    setChannel("");
+    setPlan("");
     setTerm(person);
     setName("");
     setPage(0);
@@ -260,6 +308,8 @@ export default function Activity() {
     reset();
     setTerm("");
     setName("");
+    setChannel("");
+    setPlan("");
     setDays(0);
   };
   const select: Open = (tab, e) => {
@@ -298,11 +348,13 @@ export default function Activity() {
   );
   const rows = useMemo(() => {
     const q = term.trim().toLowerCase();
-    return collect(
+    const result = collect(
       tab,
       period.filter(
         (e) =>
           (!name || e.name === name) &&
+          (!channel || e.channel === channel) &&
+          (!plan || e.plan === plan) &&
           (!q ||
             [
               e.id,
@@ -316,13 +368,57 @@ export default function Activity() {
             ].some((v) => present(v) && v.toLowerCase().includes(q))),
       ),
     );
-  }, [period, tab, name, term]);
+    if (sort.key === "count")
+      result.sort((a, b) => b.count - a.count || b.latest.at - a.latest.at);
+    return sort.desc ? result : result.reverse();
+  }, [period, tab, name, term, channel, plan, sort]);
+  const sortButton = (field: "at" | "count", title: string) => (
+    <button
+      className="act-sort"
+      aria-label={"Sort by " + title}
+      onClick={() => {
+        order({ key: field, desc: sort.key !== field || !sort.desc });
+        reset();
+      }}
+    >
+      {title}
+      {sort.key === field && (
+        <Icon name={sort.desc ? "arrowDown" : "arrowUp"} size={12} />
+      )}
+    </button>
+  );
+  function dimension(
+    key: "channel" | "plan",
+    value: string,
+    set: (s: string) => void,
+  ) {
+    const choices = Array.from(
+      new Set(valid.map((e) => e[key]).filter(present)),
+    ).sort();
+    if (!choices.length && !value) return null;
+    return (
+      <select
+        aria-label={key === "plan" ? "Plan" : "Channel"}
+        value={value}
+        onChange={(e) => {
+          set(e.target.value);
+          reset();
+        }}
+      >
+        <option value="">All {key}s</option>
+        {value && !choices.includes(value) && <option>{value}</option>}
+        {choices.map((k) => (
+          <option key={k}>{k}</option>
+        ))}
+      </select>
+    );
+  }
   const current = Math.min(
     page,
     Math.max(0, Math.ceil(rows.length / size) - 1),
   );
   const start = current * size;
-  const filtered = !!(term || name || days);
+  const filtered = !!(term || name || days || channel || plan);
   const isEvent = tab === "Events";
   const isGroup = tab === "Groups";
   const isPerson = tab === "Persons";
@@ -330,10 +426,11 @@ export default function Activity() {
   return (
     <main className="lake">
       <style>{styles + css}</style>
+      <ContextBar page="Event explorer" source={source} />
       <div className="titlebar">
         <h1>Event explorer</h1>
         <button onClick={() => refetch()} disabled={loading}>
-          Refresh
+          <Icon name="refresh" size={15} /> Refresh
         </button>
       </div>
       <div className="tabs">
@@ -343,24 +440,29 @@ export default function Activity() {
             aria-pressed={tab === t}
             onClick={() => {
               setTab(t);
+              order({ key: "at", desc: true });
               reset();
             }}
           >
+            <Icon name={glyph[t]} size={16} />
             {t}
           </button>
         ))}
       </div>
       <div className="toolbar act-filters">
-        <input
-          type="search"
-          aria-label="Search activity"
-          placeholder="Search names, IDs or attributes"
-          value={term}
-          onChange={(e) => {
-            setTerm(e.target.value);
-            reset();
-          }}
-        />
+        <div className="act-search">
+          <Icon name="search" size={15} />
+          <input
+            type="search"
+            aria-label="Search activity"
+            placeholder="Search names, IDs or attributes"
+            value={term}
+            onChange={(e) => {
+              setTerm(e.target.value);
+              reset();
+            }}
+          />
+        </div>
         <select
           aria-label="Event name"
           value={name}
@@ -378,6 +480,8 @@ export default function Activity() {
             ),
           )}
         </select>
+        {dimension("channel", channel, setChannel)}
+        {dimension("plan", plan, setPlan)}
         <select
           aria-label="Date range"
           value={days}
@@ -391,12 +495,17 @@ export default function Activity() {
           <option value={7}>Last 7 days</option>
           <option value={30}>Last 30 days</option>
         </select>
-        {filtered && <button onClick={clear}>Clear filters</button>}
+        {filtered && (
+          <button className="plain" onClick={clear}>
+            Clear filters
+          </button>
+        )}
       </div>
       {limited && (
         <p className="warn">
-          Partial history. Counts, identity links and timelines use only the
-          loaded events.
+          {source === "iceberg"
+            ? "Showing recent activity. Counts and timelines here use only the loaded events. Insights use the full selected period."
+            : "Partial history. Counts, identity links and timelines use only the loaded events."}
         </p>
       )}
       {error ? (
@@ -409,15 +518,17 @@ export default function Activity() {
         </div>
       ) : !rows.length ? (
         <div className="panel" role="status">
-          {!valid.length
-            ? "No activity yet. Send an event to the collector and refresh."
-            : filtered
-              ? "No matches. Try clearing the filters."
-              : isGroup
-                ? "No groups yet. Send account_id with your events."
-                : tab === "Sessions"
-                  ? "No sessions yet. Send $session_id with your events."
-                  : "No matching activity."}
+          {filtered && !valid.length
+            ? "No matches. Try clearing the filters."
+            : !valid.length
+              ? "No activity yet. Send an event to the collector and refresh."
+              : filtered
+                ? "No matches. Try clearing the filters."
+                : isGroup
+                  ? "No groups yet. Send account_id with your events."
+                  : tab === "Sessions"
+                    ? "No sessions yet. Send $session_id with your events."
+                    : "No matching activity."}
         </div>
       ) : (
         <div className="act-frame">
@@ -442,9 +553,34 @@ export default function Activity() {
                       {isEvent || isPerson ? "Group" : "Latest event"}
                     </th>
                     {isEvent && <th className="act-wide">Channel</th>}
-                    {!isEvent && <th className="act-num">Events</th>}
-                    <th className="act-when">
-                      {isEvent ? "Time" : "Last seen"} · UTC
+                    {!isEvent && (
+                      <th
+                        className="act-num"
+                        aria-sort={
+                          sort.key === "count"
+                            ? sort.desc
+                              ? "descending"
+                              : "ascending"
+                            : "none"
+                        }
+                      >
+                        {sortButton("count", "Events")}
+                      </th>
+                    )}
+                    <th
+                      className="act-when"
+                      aria-sort={
+                        sort.key === "at"
+                          ? sort.desc
+                            ? "descending"
+                            : "ascending"
+                          : "none"
+                      }
+                    >
+                      {sortButton(
+                        "at",
+                        isEvent ? "Time · UTC" : "Last seen · UTC",
+                      )}
                     </th>
                   </tr>
                 </thead>
@@ -482,7 +618,11 @@ export default function Activity() {
                         </td>
                         {isEvent && (
                           <td className="act-wide">
-                            {present(e.channel) ? e.channel : "—"}
+                            {present(e.channel) ? (
+                              <span className="chip">{e.channel}</span>
+                            ) : (
+                              "—"
+                            )}
                           </td>
                         )}
                         {!isEvent && (
@@ -547,7 +687,14 @@ export default function Activity() {
 
 const css = `
 .lake .act-filters{margin:16px 0}
-.lake .act-filters input{flex:1 1 210px;min-width:0;max-width:100%}
+.lake .act-search{position:relative;flex:1 1 210px;min-width:0;max-width:100%}
+.lake .act-search svg{position:absolute;top:9px;left:10px;color:var(--muted)}
+.lake .act-filters input{width:100%;padding-left:31px}
+.lake .act-sort{border:none;background:none;box-shadow:none;height:auto;font:inherit;padding:0;gap:2px;white-space:inherit;text-align:right}
+.lake .act-sort:hover{color:var(--blue)}
+.lake .act-icon{display:none}
+.lake .act-main .act-icon{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:5px;vertical-align:middle;background:color-mix(in srgb,currentColor 11%,white);margin-right:7px}
+.lake .act-detail .act-flex{padding-bottom:9px;border-bottom:1px solid var(--line)}
 .lake .act-filters select{flex:0 1 auto;min-width:0;max-width:min(220px,100%)}
 .lake .act-frame,.lake .act-list{container-type:inline-size;min-width:0}
 .lake .act-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
@@ -561,11 +708,11 @@ const css = `
 .lake .act-list tbody tr:hover{background:#f6f8fe}
 .lake .act-list tr[data-selected=true]{box-shadow:inset 3px 0 #2855dc;background:#eef3ff}
 .lake .act-list .act-when{width:152px;text-align:right;font-size:12px;color:#60606a}
-.lake .act-list .act-num{width:70px;text-align:right}
+.lake .act-list .act-num{width:84px;text-align:right}
 .lake button.act-link{display:block;text-align:left;height:auto;max-width:100%;line-height:1.5;border:none;background:none;box-shadow:none;padding:0;color:#2855dc;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lake button.act-link:hover{text-decoration:underline}
 .lake .act-main button.act-link{font-weight:550;color:#242428}
-.lake .act-main button.act-link:before{display:inline-block;content:"";width:6px;height:6px;border-radius:2px;background:#91a7ef;vertical-align:2px;margin-right:7px}
+
 .lake .act-flex{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px}
 .lake .act-paging{padding:10px 12px;font-size:12px}
 .lake .act-paging div{display:flex;gap:6px}
@@ -584,5 +731,5 @@ const css = `
 .lake .act-detail li .muted{font-size:12px;font-variant-numeric:tabular-nums}
 @container (max-width:760px){.lake .act-open{grid-template-columns:minmax(0,1fr)}.lake .act-open .act-list{display:none}.lake .act-detail{max-height:none}}
 @container (max-width:710px){.lake .act-wide{display:none}}
-@container (max-width:545px){.lake .act-mid{display:none}.lake .act-list .act-when{width:104px;white-space:normal;line-height:1.25}.lake .act-list .act-num{width:58px}.lake .act-list th,.lake .act-list td{padding:0 8px}}
+@container (max-width:545px){.lake .act-mid{display:none}.lake .act-list .act-when{width:104px;white-space:normal;line-height:1.25}.lake .act-list .act-num{width:72px}.lake .act-list th,.lake .act-list td{padding:0 8px}}
 `;

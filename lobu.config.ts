@@ -1,5 +1,7 @@
 import {
+  connectorFromFile,
   context,
+  defineAuthProfile,
   defineAgent,
   defineAutomation,
   defineConfig,
@@ -28,6 +30,26 @@ const input = defineConnection({
   },
 });
 
+// The launcher opts in only when a reader is configured. Local demos keep
+// working without DuckDB, its Iceberg extension, or any AWS access.
+declare const process: { env: Record<string, string | undefined> };
+const withReader = Boolean(process.env.ICEBERG_QUERY_TOKEN);
+const readerAuth = defineAuthProfile({
+  slug: "iceberg-reader",
+  connector: "iceberg-reports",
+  authKind: "env",
+  credentials: {
+    ICEBERG_QUERY_TOKEN: secret("ICEBERG_QUERY_TOKEN"),
+    ICEBERG_QUERY_PORT: secret("ICEBERG_QUERY_PORT"),
+  },
+});
+const archive = defineConnection({
+  slug: "lake-iceberg",
+  name: "Iceberg via DuckDB",
+  connector: "iceberg-reports",
+  authProfile: readerAuth,
+});
+
 const count = Type.Integer({ minimum: 0 });
 const triple = { minItems: 3, maxItems: 3 };
 const funnel = {
@@ -44,6 +66,7 @@ const period = defineEntityType({
     end: field("Last UTC day"),
     as_of: field("Event cutoff"),
     demo: field(Type.Boolean(), "Synthetic demo"),
+    iceberg: Type.Optional(Type.Boolean()),
     events: field(count, "Events"),
     people: field(count, "People"),
     ids: field(count, "Distinct IDs"),
@@ -101,6 +124,7 @@ const review = defineEntityType({
     events: field(count, "Events"),
     ...funnel,
     finding: field("Observation"),
+    iceberg: Type.Optional(Type.Boolean()),
     demo: field(Type.Boolean(), "Synthetic demo"),
   },
 });
@@ -139,7 +163,9 @@ const daily = defineAutomation({
 export default defineConfig({
   org: "event-lake",
   orgName: "Event Lake",
-  connections: [input],
+  connectors: [connectorFromFile("./connectors/iceberg.connector.ts")],
+  authProfiles: withReader ? [readerAuth] : [],
+  connections: withReader ? [input, archive] : [input],
   entities: [period, review, board, ...productModel],
   agents: [analyst],
   automations: [daily],

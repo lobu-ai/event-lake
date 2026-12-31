@@ -1,4 +1,4 @@
-import { sql, useQuery } from "@lobu/views";
+import { sql, tool, useQuery } from "@lobu/views";
 import { useMemo } from "react";
 
 export type LakeEvent = {
@@ -128,16 +128,140 @@ export function decodeExplorer(rows: Chunk[] | null) {
   return { events, limited, error: null };
 }
 
-export function useExplorer() {
-  const q = useQuery<Chunk[]>(recent);
-  const truncated = q.truncated || !!q.truncatedColumns?.length;
+type Source = "demo" | "local" | "iceberg";
+type WindowRow = {
+  slug: string;
+  metadata: { demo: boolean; iceberg?: boolean };
+};
+type Page<T> = { rows: T[]; has_more?: boolean; truncated_columns?: string[] };
+
+function useSource() {
+  const local = useQuery<WindowRow[]>(sql`
+    SELECT slug,metadata FROM entities WHERE entity_type='lake-window'
+      AND slug IN ('lake-today','lake-week','lake-month','lake-yesterday') LIMIT 4`);
+  const settings = local.data?.find((r) => r.slug === "lake-month")?.metadata;
+  const source: Source = settings?.iceberg
+    ? "iceberg"
+    : settings?.demo
+      ? "demo"
+      : "local";
+  const error =
+    local.error || local.truncated || local.truncatedColumns?.length
+      ? "Could not verify the active data source. Try refreshing."
+      : null;
+  return { local, source, ready: Boolean(settings) && !error, error };
+}
+
+// Use Lobu's governed connection, never direct browser access to the reader.
+// The structured tool returns the full page envelope, unlike a sql template.
+function useReport<T>(
+  name: "lake_windows" | "lake_recent" | "lake_options",
+  enabled: boolean,
+  person = "",
+) {
+  const report =
+    name === "lake_recent" && /^[a-f0-9]{16}$/.test(person)
+      ? "lake_person('" + person + "')"
+      : name;
+  const q = useQuery<Page<T>>(
+    enabled
+      ? tool("query_sql", {
+          sql: "SELECT * FROM " + report,
+          connection: "lake-iceberg",
+          limit: 500,
+        })
+      : null,
+  );
+  const incomplete =
+    q.truncated ||
+    q.truncatedColumns?.length ||
+    q.data?.has_more ||
+    q.data?.truncated_columns?.length;
+  const error =
+    enabled &&
+    (q.error || incomplete || (q.data && !Array.isArray(q.data.rows)))
+      ? "Could not load the Iceberg report. Check the reader and refresh."
+      : null;
+  return { data: q.data?.rows, error, loading: q.loading, refetch: q.refetch };
+}
+
+export function useDashboardSource<T>() {
+  const { local, source, ready, error } = useSource();
+  const lake = source === "iceberg";
+  const remote = useReport<WindowRow>("lake_windows", ready && lake);
+  const q = lake ? remote : local;
+  const data =
+    ready && !q.error
+      ? (q.data as { slug: string; metadata: T }[] | undefined)
+      : undefined;
+  return {
+    source,
+    data,
+    error: error || (lake ? remote.error : null),
+    loading: !ready ? local.loading : q.loading,
+    refetch: () => {
+      local.refetch();
+      if (lake) remote.refetch();
+    },
+    truncated: local.truncated,
+    truncatedColumns: local.truncatedColumns,
+  };
+}
+
+type Choice = {
+  name: string;
+  plan: string[];
+  channel: string[];
+  limited: boolean;
+};
+
+export function useExplorer(optionsOnly = false, person = "") {
+  const { local, source, ready, error } = useSource();
+  const lake = source === "iceberg";
+  const localEvents = useQuery<Chunk[]>(ready && !lake ? recent : null);
+  const choicesOnly = lake && optionsOnly;
+  const remote = useReport<Chunk>(
+    "lake_recent",
+    ready && lake && !optionsOnly,
+    person,
+  );
+  const choices = useReport<Choice>("lake_options", ready && choicesOnly);
+  const q = lake ? remote : localEvents;
+  const truncated =
+    !lake && (localEvents.truncated || !!localEvents.truncatedColumns?.length);
   const result = useMemo(() => {
+    if (error) return failed(error);
+    if (choicesOnly)
+      return {
+        events: [] as LakeEvent[],
+        limited: !!choices.data?.[0]?.limited,
+        error: choices.error,
+      };
     if (q.error) return failed("Could not load events. Refresh to try again.");
     if (truncated)
       return failed("Lobu cut off the result. Refresh to try again.");
-    if (q.loading && q.data == null)
+    if (!ready || q.data == null)
       return { events: [], limited: false, error: null };
     return decodeExplorer(q.data);
-  }, [q.data, q.error, q.loading, truncated]);
-  return { ...result, loading: q.loading, refetch: q.refetch };
+  }, [
+    ready,
+    error,
+    q.data,
+    q.error,
+    truncated,
+    choicesOnly,
+    choices.data,
+    choices.error,
+  ]);
+  return {
+    ...result,
+    source,
+    options: choicesOnly ? choices.data : undefined,
+    loading: !ready ? local.loading : choicesOnly ? choices.loading : q.loading,
+    refetch: () => {
+      local.refetch();
+      if (choicesOnly) choices.refetch();
+      else q.refetch();
+    },
+  };
 }

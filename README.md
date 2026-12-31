@@ -4,9 +4,9 @@ Find where signups drop off, click through to the people who stopped there and s
 
 ![The Lobu dashboard with a signup funnel and day-seven retention, using synthetic data](dashboard.png)
 
-[See session paths](docs/paths.png) · [Inspect a person's timeline](docs/person.png) · [Try it locally](#try-the-lobu-project)
+[Compare funnels](docs/funnels.png) · [See session paths](docs/paths.png) · [Inspect a person's timeline](docs/person.png) · [Run locally](#try-the-lobu-project) · [Deploy storage with CloudFormation](infra/README.md)
 
-The starter runs on your machine for a single development project. You can optionally archive events in Amazon S3 Tables as Iceberg. The dashboard and interactive views read local data. Capture compatibility is [limited](#capture-surface). Feature flags, experiments, surveys, screen replay, mutable person profiles and PostHog's query API are outside its scope.
+Start with synthetic data or connect an Amazon S3 Tables bucket. In Iceberg mode a [Lobu connector](connectors/iceberg.connector.ts) routes the dashboard and six insight types to DuckDB. Keep the application on your machine and the table in your AWS account. This is a single-project development starter. Capture compatibility is [limited](#capture-surface). Feature flags, experiments, surveys, screen replay, mutable person profiles and PostHog's query API are outside its scope.
 
 ## Try the Lobu project
 
@@ -26,7 +26,7 @@ npm run demo
 Open the private sign-in link printed in your terminal. It contains a local session credential. Under **Product analytics**, try this investigation with the synthetic data.
 
 1. In **Dashboard**, click the arrow next to **Activation funnel**. The selected date range carries over to **Insights**.
-2. In **Funnels**, select the drop count next to `connect`. Click any listed user to open their timeline. Check what happened between their landing and signup.
+2. In **Funnels**, click the drop count for `connect` under **Detailed results**. Click any listed user to open their timeline. Check what happened between their landing and signup.
 3. In **Insights → Funnels**, change the last step to `saved` and choose **Save insight**. Reopen it from **Saved**. Change the channel or plan to compare a segment.
 4. In **User paths**, start at `landing`. Hover a path to highlight the corresponding event sequence and session count.
 
@@ -39,6 +39,32 @@ curl -fsS http://127.0.0.1:8790/i/v0/e/ \
 ```
 
 The demo seeds 30 days of synthetic events. Ctrl+C stops both services and discards the demo workspace. It ignores the S3 destination. Setup downloads Chromium for [Lobu's view validator](validator/NOTICE.md). The first launch also downloads Lobu's runtime and embedded PostgreSQL. No AWS, PostHog or inference account is needed for the dashboard or scheduled review.
+
+### Try the same UI on Iceberg
+
+After installing the prerequisites above, stop the regular demo. These commands build a disposable Iceberg v2 table with synthetic data and duplicate deliveries. They do not use AWS.
+
+```sh
+python -m pip install -r requirements-iceberg-demo.txt
+npm run demo:iceberg
+```
+
+Look for **Iceberg · DuckDB** in the header. In **Insights → Funnels**, select **First channel**. Each person counts once by their channel at the first entry. The dashboard and insights are computed from the committed snapshot. In this demo that snapshot is fixed at startup. To see new SDK calls as you send them, use the regular demo or configure S3 Tables.
+
+![An ordered funnel broken down by the channel at first entry](docs/funnels.png)
+
+### Connect your AWS account
+
+Use the [CloudFormation guide](infra/README.md) to create a dedicated table bucket, namespace, six-column Iceberg table and separate IAM policies. Or [use an existing table](S3.md). The stack provisions storage and permissions only. The collector, Lobu and reader run locally. No public capture endpoint is created. AWS usage can incur charges and stack deletion retains the data.
+
+| Configuration with `npm start` | What gets written | What the charts read |
+|---|---|---|
+| No AWS variables | Local SQLite spool and pseudonymous Lobu events | Local summaries and recent events |
+| `EVENTLAKE_TABLE_ARN` with `AWS_REGION` | Also queues new captures for PutRows | Local data |
+| `EVENTLAKE_BUCKET_ARN` alone | Local only | The configured existing Iceberg table |
+| Both ARNs, region and a separate `EVENTLAKE_READER_PROFILE` | Local capture plus PutRows | The committed Iceberg snapshot |
+
+An SDK acknowledgment confirms local persistence. A PutRows acknowledgment precedes snapshot visibility. DuckDB can reuse the previous report snapshot for up to 60 seconds. New rows can therefore appear in the collector before the dashboard.
 
 ## Use your own development events
 
@@ -82,7 +108,7 @@ await client.shutdown()
 
 ## What runs in Lobu
 
-[The project config](lobu.config.ts) declares the inbound webhook, seven entity types, workspace navigation, three React views, a product analyst and a scheduled automation.
+[The project config](lobu.config.ts) declares the inbound webhook, an optional Iceberg connection, seven entity types, workspace navigation, three React views, a product analyst and a scheduled automation.
 
 | Question | Where to look |
 |---|---|
@@ -92,9 +118,11 @@ await client.shutdown()
 | What changed yesterday? | [Daily activation review](daily.reaction.ts) writes one lake-review per completed day at 08:00 UTC, including the largest absolute drop. Keep the workspace and collector running. Repeating a run updates the same review. |
 | Can my agent investigate? | The [analyst](agents/analyst/SOUL.md) has starter questions and the metric definitions. Configure a provider and model in Lobu for interactive chat. That can incur inference charges. |
 
-### Explore recent events
+### Explore the data
 
-[Insights](views/insights.tsx) and [Event explorer](views/activity.tsx) read up to **10,000 recent events** from the newest **250 webhook deliveries**. A 950,000-byte query budget can lower the event count. The views show a partial-history warning if any limit is reached. They use 16-character ID prefixes. Missing history can affect identity links, first visits and user counts. The dashboard uses the complete local records for each period.
+In **Iceberg mode**, [DuckDB](insights.py) computes all six insights over the full selected period, including history before the period where needed for identity and retention. The [dashboard](warehouse.py) uses that same snapshot. The event menu lists the 250 most frequent event names across the snapshot. The explorer shows up to 1,000 recent events within a 128,000-byte budget. Opening a person from an insight searches the entire snapshot for that pseudonym, then applies the same display limits to that person alone. A reader failure displays an error. There is no fallback to local counts.
+
+In **local mode**, the dashboard uses complete local records for each period. [Insights](views/insights.tsx) and [Event explorer](views/activity.tsx) use up to 10,000 recent events from the newest 250 webhook deliveries, with a 950,000-byte query budget. A partial-history warning tells you when identities, first visits and totals can differ. Both modes show 16-character pseudonyms.
 
 | Insight | What you can do |
 |---|---|
@@ -109,7 +137,7 @@ Save up to ten insight definitions in the workspace. A saved definition reruns a
 
 **Event explorer** searches events, people, groups and sessions. Click a row to see its details. A person's timeline shows their available activity for the selected period. It contains recorded events only.
 
-To inspect the four reporting windows from Lobu, use this SQL. The periods overlap. Choose one when reporting counts.
+To inspect the four local reporting windows from Lobu, use this SQL. The periods overlap. Choose one when reporting counts.
 
 ```sql
 SELECT slug, metadata->>'as_of' AS cutoff,
@@ -118,6 +146,18 @@ FROM entities
 WHERE entity_type='lake-window'
 ORDER BY slug
 ```
+
+### How the Iceberg connector works
+
+The project registers [iceberg-reports](connectors/iceberg.connector.ts) through Lobu’s `connectorFromFile`. Its connection slug is `lake-iceberg`. No change to the Lobu server is required. For example, an agent can call `query_sql` with these arguments.
+
+```json
+{"title":"Read the activation funnel","connection":"lake-iceberg","sql":"SELECT * FROM lake_funnel"}
+```
+
+The [reader](reader_server.py) exposes named reports only. Use `lake_windows` for four UTC periods, `lake_funnel`, `lake_cohorts` or `lake_daily` for 30-day reports, and `lake_recent` for recent pseudonymous activity. The insight editor loads event names and dimensions from `lake_options` and submits typed options to `lake_insight`. A drilldown requests `lake_person('0123456789abcdef')` with the selected 16-character pseudonym. The reader validates these options and binds event names as parameters. The browser never receives AWS keys or a DuckDB SQL prompt.
+
+A report request opens one [read-only Iceberg catalog](iceberg_reader.py) through DuckDB. On first use or cache expiry, the reader scans the full table, deduplicates by event ID, resolves one-hop identities and prepares a temporary relation on the local machine. Later queries reuse it until expiry. The reader serializes requests. Each person drilldown computes a pseudonym for every distinct user in the prepared snapshot. Large tables may exceed available memory, storage or the connector deadline. Budget for transfer if you run outside the AWS region. This is a development implementation with no scale or cost guarantee.
 
 ### Where the data lives
 
@@ -153,7 +193,12 @@ Trailing slashes are optional. Keep requests under 8 MiB on the wire and after d
 | LAKE_STEPS | signup,connect,run in this order |
 | EVENTLAKE_TOKEN | phc_demo_eventlake. The demo always uses this value. |
 | EVENTLAKE_ORIGINS | Additional comma-separated browser origins in persistent mode. Loopback origins are allowed by default. |
-| EVENTLAKE_TABLE_ARN, AWS_REGION | Optional S3 Tables archive in persistent mode. Requires boto3 and a matching table. |
+| EVENTLAKE_TABLE_ARN, AWS_REGION | Optional PutRows writer. Requires boto3 and a matching table. |
+| EVENTLAKE_BUCKET_ARN | Enable the reader using the S3 Tables bucket ARN. Use a dedicated workspace and one trusted table. |
+| EVENTLAKE_NAMESPACE, EVENTLAKE_TABLE_NAME | Defaults to `analytics` and `events`. |
+| EVENTLAKE_READER_PROFILE | Name of the read-only AWS profile. Required separately when writing. |
+| EVENTLAKE_ICEBERG_METADATA | Alternative to the bucket ARN. An absolute path to a trusted local Iceberg metadata file. |
+| LAKE_READER_PORT | 8791 for authenticated reads on loopback. |
 
 For collector-only diagnostics, `python server.py` still serves the original event inspector and capture endpoints on port 8787. It uses `EVENTLAKE_DB` or `events.sqlite3` and runs independently of Lobu. Use `python demo.py` for an isolated collector-only sample.
 
@@ -168,6 +213,8 @@ npm run check
 ```
 
 The first command installs test dependencies. The unit suite checks capture, batching, identity conflicts, retries, metric definitions, partial history and an offline AWS stub. The end-to-end check launches a temporary Lobu project, runs both real SDKs and compares all four derived entity counts with the collector. Chromium checks all three views at desktop and mobile widths, reloads a saved funnel and follows a drop-off to a person. The last check triggers the daily review. A new Lobu workspace has a 60-second settlement period before the first automation can run. Stop any previous demo on the same ports first.
+
+For a local Iceberg check, install `requirements-iceberg-demo.txt` in the same environment, run `npm test` again and then `npm run check:iceberg`. This writes a fresh synthetic snapshot after both SDKs have sent their events. It compares four periods with SQLite and exercises the connector through the Lobu UI. See the [infrastructure checks](infra/README.md#1-check-the-template-offline) for the separate CloudFormation tests.
 
 ## Related measurements
 

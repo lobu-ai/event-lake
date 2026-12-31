@@ -1,0 +1,2 @@
+-r requirements-iceberg.txt
+pyiceberg[pyarrow,sql-sqlite]==0.12.0

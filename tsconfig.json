@@ -9,5 +9,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["*.ts", "views/*.tsx", "views/*.ts"]
+  "include": ["*.ts", "connectors/*.ts", "views/*.tsx", "views/*.ts"]
 }

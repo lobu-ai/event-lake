@@ -1,0 +1,8 @@
+# Use matching DuckDB and signed extension wheels. No INSTALL at runtime.
+duckdb==1.5.5
+duckdb-extension-aws==1.5.5
+duckdb-extension-httpfs==1.5.5
+duckdb-extension-avro==1.5.5
+duckdb-extension-iceberg==1.5.5
+# To generate the offline fixture for test_iceberg_reader, also install
+# 'pyiceberg[pyarrow,sql-sqlite]==0.12.0'.

@@ -1,0 +1,136 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Event Lake storage for one project, with separate PutRows and Iceberg REST policies.
+
+Parameters:
+  WriterRoleName:
+    Type: String
+    Default: ''
+    Description: Optional existing collector IAM role name in this account. Empty leaves its policy unattached.
+    AllowedPattern: '[A-Za-z0-9+=,.@_-]{0,64}'
+  ReaderRoleName:
+    Type: String
+    Default: ''
+    Description: Optional existing analytics IAM role name in this account. Empty leaves its policy unattached.
+    AllowedPattern: '[A-Za-z0-9+=,.@_-]{0,64}'
+
+Rules:
+  SeparateRoles:
+    Assertions:
+      - Assert:
+          Fn::Or:
+            - Fn::Equals: [{Ref: WriterRoleName}, '']
+            - Fn::Not:
+                - Fn::Equals: [{Ref: WriterRoleName}, {Ref: ReaderRoleName}]
+        AssertDescription: Use different roles for writing and querying.
+
+Conditions:
+  AttachWriter:
+    Fn::Not:
+      - Fn::Equals: [{Ref: WriterRoleName}, '']
+  AttachReader:
+    Fn::Not:
+      - Fn::Equals: [{Ref: ReaderRoleName}, '']
+
+Resources:
+  EventBucket:
+    Type: AWS::S3Tables::TableBucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      # Stable for this stack, distinct for a fresh stack in the same region.
+      TableBucketName:
+        Fn::Sub:
+          - 'event-lake-${StackUuid}'
+          - StackUuid:
+              Fn::Select:
+                - 2
+                - Fn::Split: ['/', {Ref: 'AWS::StackId'}]
+
+  EventNamespace:
+    Type: AWS::S3Tables::Namespace
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableBucketARN: {Fn::GetAtt: [EventBucket, TableBucketARN]}
+      Namespace: analytics
+
+  Events:
+    Type: AWS::S3Tables::Table
+    DependsOn: EventNamespace
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableBucketARN: {Fn::GetAtt: [EventBucket, TableBucketARN]}
+      Namespace: analytics
+      TableName: events
+      OpenTableFormat: ICEBERG
+      IcebergMetadata:
+        IcebergSchema:
+          SchemaFieldList:
+            - {Id: 1, Name: event_id, Type: string, Required: false}
+            - {Id: 2, Name: event_name, Type: string, Required: false}
+            - {Id: 3, Name: distinct_id, Type: string, Required: false}
+            - {Id: 4, Name: occurred_ms, Type: long, Required: false}
+            - {Id: 5, Name: received_ms, Type: long, Required: false}
+            - {Id: 6, Name: properties, Type: string, Required: false}
+
+  WriterPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Submit and commit Event Lake batches to one Iceberg table
+      Roles:
+        Fn::If: [AttachWriter, [{Ref: WriterRoleName}], {Ref: 'AWS::NoValue'}]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: SubmitRows
+            Effect: Allow
+            Action:
+              - s3tables:PutTableData
+              - s3tables:GetTableData
+              - s3tables:GetTableMetadataLocation
+              - s3tables:UpdateTableMetadataLocation
+            Resource: {Fn::GetAtt: [Events, TableARN]}
+
+  ReaderPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Discover one S3 Tables catalog and read only the Event Lake table
+      Roles:
+        Fn::If: [AttachReader, [{Ref: ReaderRoleName}], {Ref: 'AWS::NoValue'}]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DiscoverCatalog
+            Effect: Allow
+            Action:
+              - s3tables:GetTableBucket
+              - s3tables:ListNamespaces
+              - s3tables:GetNamespace
+              - s3tables:ListTables
+            Resource: {Fn::GetAtt: [EventBucket, TableBucketARN]}
+          - Sid: ReadRows
+            Effect: Allow
+            Action:
+              - s3tables:GetTable
+              - s3tables:GetTableMetadataLocation
+              - s3tables:GetTableData
+            Resource: {Fn::GetAtt: [Events, TableARN]}
+
+Outputs:
+  Region:
+    Value: {Ref: 'AWS::Region'}
+  TableBucketArn:
+    Description: EVENTLAKE_BUCKET_ARN for the Iceberg REST catalog
+    Value: {Fn::GetAtt: [EventBucket, TableBucketARN]}
+  Namespace:
+    Value: analytics
+  TableName:
+    Value: events
+  TableArn:
+    Description: EVENTLAKE_TABLE_ARN for PutRows
+    Value: {Fn::GetAtt: [Events, TableARN]}
+  WriterPolicyArn:
+    Value: {Ref: WriterPolicy}
+  ReaderPolicyArn:
+    Value: {Ref: ReaderPolicy}

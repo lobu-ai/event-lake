@@ -42,8 +42,17 @@ try {
   }
   await page.goto(url.href);
   const view = page.frameLocator("iframe[srcdoc]").first();
+  const iceberg = process.argv[4] === "iceberg";
+  const sourceCheck = async () => {
+    if (iceberg)
+      await view
+        .getByText(/Iceberg · DuckDB/)
+        .first()
+        .waitFor({ timeout: 16000 });
+  };
   const count = view.locator('[data-metric="events"]');
   await count.waitFor({ timeout: 20000 });
+  await sourceCheck();
   assert.equal(await count.innerText(), total);
   for (const label of ["Today", "Yesterday", "7 days", "30 days"]) {
     const button = view.getByRole("button", { name: label, exact: true });
@@ -96,6 +105,8 @@ try {
   assert.equal(await count.innerText(), total);
   await button("Event stream").click();
   await page.waitForURL("**/event-explorer");
+  await sourceCheck();
+  await view.locator("tbody tr .act-main").first().waitFor();
   for (const name of ["browser_signup", "node_signup"]) {
     await label("Search activity").fill(name);
     await view
@@ -121,6 +132,16 @@ try {
       u.searchParams.get("kind") === "Funnels",
   );
   await label("Step 3").waitFor();
+  await sourceCheck();
+  await view
+    .getByRole("heading", { name: "Ordered funnel", exact: true })
+    .waitFor();
+  await label("Funnel breakdown").selectOption("channel");
+  await view
+    .getByRole("columnheader", { name: "First channel", exact: true })
+    .first()
+    .waitFor();
+  await label("Funnel breakdown").selectOption("");
   assert.equal(await button("Funnels").getAttribute("aria-pressed"), "true");
   assert.equal(await label("Date range").inputValue(), "7");
   await label("Date range").selectOption("30");
@@ -131,6 +152,9 @@ try {
   await view.getByText("Insight saved", { exact: true }).waitFor();
   await page.goto(new URL("insights", url).href);
   await label("Breakdown").selectOption("channel");
+  await view
+    .getByRole("columnheader", { name: "Period total", exact: true })
+    .waitFor();
   await widths();
   await button("Saved (1)").click();
   await button("Activation check").click();
@@ -150,7 +174,8 @@ try {
   await button("Remove").click();
   await view.getByText("Insight removed", { exact: true }).waitFor();
   await button("Saved (0)").waitFor();
-  await button("Funnels").click();
+  await page.goto(new URL("insights?kind=Funnels", url).href);
+  await sourceCheck();
   await view.locator("tbody button").first().click();
   const person = view.locator("button.person-link").first();
   const id = await person.innerText();

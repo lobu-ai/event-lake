@@ -138,7 +138,8 @@ def project(row, salt):
 
 
 class Projector:
-    def __init__(self, store, gateway, salt, steps, demo=False):
+    def __init__(self, store, gateway, salt, steps, demo=False, iceberg=False):
+        self.iceberg = iceberg
         self.store, self.gateway, self.salt = store, gateway, salt
         self.steps, self.demo = steps, demo
         self.previous = None
@@ -175,6 +176,8 @@ class Projector:
         revision = (cursor, pending, until // MILLIS, until // 60000)
         if revision != self.previous:
             reports = windows(self.store, until, self.steps)
+            for report in reports.values():
+                report["iceberg"] = self.iceberg
             self.gateway.publish(reports, self.demo)
             self.previous = revision
         return cursor

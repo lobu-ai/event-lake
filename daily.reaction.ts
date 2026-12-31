@@ -8,9 +8,7 @@ export default async function daily(
   const day = new Date(Date.parse(ctx.window.window_end) - 86400000)
     .toISOString()
     .slice(0, 10);
-  const [row] = (await client.query(
-    "SELECT metadata FROM entities WHERE entity_type='lake-window' AND slug='lake-yesterday' LIMIT 1",
-  )) as {
+  type Summary = {
     metadata: {
       start: string;
       end: string;
@@ -19,7 +17,18 @@ export default async function daily(
       stages: number[];
       demo: boolean;
     };
-  }[];
+  };
+  const [local] = (await client.query(
+    "SELECT metadata FROM entities WHERE entity_type='lake-window' AND slug='lake-yesterday' LIMIT 1",
+  )) as (Summary & { metadata: { iceberg?: boolean } })[];
+  const iceberg = local?.metadata.iceberg === true;
+  const row = iceberg
+    ? (
+        (await client.query("SELECT * FROM lake_windows", {
+          connection: "lake-iceberg",
+        })) as (Summary & { slug: string })[]
+      ).find((r) => r.slug === "lake-yesterday")
+    : local;
   if (!row || row.metadata.start !== day || row.metadata.end !== day)
     throw new Error(
       "Missing closed UTC window for " + day + ". Check collector sync.",
@@ -40,7 +49,15 @@ export default async function daily(
         steps[i + 1] +
         " within the day.";
   const slug = "activation-" + day;
-  const metadata = { day, events, steps, stages, finding, demo };
+  const metadata = {
+    day,
+    events,
+    steps,
+    stages,
+    finding,
+    demo: local?.metadata.demo ?? demo,
+    iceberg,
+  };
   const automation_source = {
     automation_id: ctx.window.automation_id,
     run_id: ctx.window.run_id,

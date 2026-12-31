@@ -90,9 +90,11 @@ def gateway_env(state):
     return env
 
 
-def start_workspace(stack, state, port):
+def start_workspace(stack, state, port, reader_env=None):
     creds = keys(state)
     env = gateway_env(state)
+    if reader_env:
+        env.update(reader_env)
     validator = stack.enter_context(
         child(["node", "validator/start.mjs"], os.environ.copy())
     )
@@ -198,7 +200,37 @@ def check_model(api, expected):
         print(f"PASS {value} {key} in both Lobu and collector")
 
 
-def check_review(api):
+def verify_archive(api, db, steps):
+    from datetime import datetime
+
+    from analytics import windows
+
+    response = api.call(
+        "query_sql",
+        title="Compare committed Iceberg snapshot",
+        connection="lake-iceberg",
+        sql="SELECT * FROM lake_windows",
+    )
+    rows = response["rows"]
+    if len(rows) != 4 or response.get("has_more"):
+        raise RuntimeError("Incomplete Iceberg summary")
+    until = round(
+        datetime.fromisoformat(rows[0]["metadata"]["as_of"]).timestamp() * 1000
+    )
+    expected = windows(db, until, steps)
+    for row in rows:
+        key = row["slug"].removeprefix("lake-")
+        summary = expected.pop(key)
+        if any(row["metadata"].get(k) != v for k, v in summary.items()):
+            raise RuntimeError(f"Dashboard mismatch in {key}")
+    if expected:
+        raise RuntimeError("Missing Iceberg period")
+    print(
+        "PASS connector query via Lobu, four DuckDB windows match SQLite after deduplication"
+    )
+
+
+def check_review(api, iceberg=False):
     automations = api.call("manage_automations", action="list")["automations"]
     job = next(a for a in automations if a["slug"] == "daily-activation")
     # A brand-new workspace needs a settled arrival window. Only retry the
@@ -233,7 +265,12 @@ def check_review(api):
         """,
         )["rows"]
         if rows and rows[0]["metadata"].get("finding"):
-            print("PASS native daily review")
+            if bool(rows[0]["metadata"].get("iceberg")) != iceberg:
+                raise RuntimeError("Daily review used the wrong source")
+            print(
+                "PASS native daily review",
+                "via Iceberg" if iceberg else "on local data",
+            )
             return
         time.sleep(1)
     raise RuntimeError("Daily review did not arrive")
@@ -280,8 +317,28 @@ def serve(args, state):
         )
     )
     with ExitStack() as stack:
-        api, salt, proc, validator = start_workspace(stack, state, port)
-        projection = Projector(db, api, salt, steps, args.demo)
+        reader_env = None
+        if args.iceberg:
+            from demo_iceberg import snapshot
+
+            snapshot(db, state / "seed")
+        if args.iceberg or (
+            not args.demo
+            and (
+                os.getenv("EVENTLAKE_BUCKET_ARN")
+                or os.getenv("EVENTLAKE_ICEBERG_METADATA")
+            )
+        ):
+            from reader_server import start_reader
+
+            reader_port = int(os.getenv("LAKE_READER_PORT", "8791"))
+            if not 1024 <= reader_port <= 65535 or reader_port in (port, capture):
+                raise ValueError("Choose a separate reader port from 1024 to 65535")
+            reader_env = start_reader(
+                stack, state, steps, bytes.fromhex(keys(state)["salt"]), reader_port
+            )
+        api, salt, proc, validator = start_workspace(stack, state, port, reader_env)
+        projection = Projector(db, api, salt, steps, args.demo, bool(reader_env))
         cursor = projection.sync()
         print(f"Event Lake synced through local row {cursor}.", flush=True)
         thread = threading.Thread(target=server.run, daemon=True)
@@ -306,9 +363,21 @@ def serve(args, state):
                 if after != cursor + 4:
                     raise RuntimeError("Expected exactly four fresh SDK events")
                 check_model(api, after)
+                if args.iceberg:
+                    snapshot(db, state / "after-sdk")
+                    verify_archive(api, db, steps)
                 # Check the UI first, then trigger the scheduled code locally.
-                subprocess.run(["node", "verify.mjs", url, str(after)], check=True)
-                check_review(api)
+                subprocess.run(
+                    [
+                        "node",
+                        "verify.mjs",
+                        url,
+                        str(after),
+                        "iceberg" if args.iceberg else "demo",
+                    ],
+                    check=True,
+                )
+                check_review(api, args.iceberg)
                 return
             if sys.stdout.isatty():
                 print(
@@ -346,11 +415,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", action="store_true")
     parser.add_argument(
+        "--iceberg",
+        action="store_true",
+        help="Demo only. Use a local synthetic Iceberg snapshot.",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Run synthetic SDK and browser checks and stop",
     )
     args = parser.parse_args()
+    if args.iceberg and not args.demo:
+        parser.error("--iceberg requires --demo")
     if args.check and not args.demo:
         parser.error("--check requires --demo")
 

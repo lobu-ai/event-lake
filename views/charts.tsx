@@ -9,9 +9,9 @@ export const short = (day: string) =>
     timeZone: "UTC",
   });
 export const colors = [
-  "#3461df",
-  "#139881",
-  "#8155cd",
+  "#2b53de",
+  "#7b46b8",
+  "#35817c",
   "#d96736",
   "#cc4670",
   "#5c8d26",
@@ -19,6 +19,24 @@ export const colors = [
 ];
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
   const glyphs: Record<string, string> = {
+    database:
+      "M4 5a8 3 0 1 0 16 0 8 3 0 1 0-16 0m0 0v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0",
+    stack: "m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5",
+    arrowDown: "M12 3v18M6 15l6 6 6-6",
+    arrowUp: "M12 21V3M6 9l6-6 6 6",
+    activity: "M2 12h5l3-8 4 16 3-8h5",
+    retention: "M3 4h18v16H3ZM3 9h18M3 14h18M9 4v16M15 4v16",
+    paths:
+      "M3 4v16M12 4v5M12 15v5M21 3v9M4 7h8M4 17h8M12 17c6 0 3-9 9-9M12 7h9",
+    bars: "M4 4v16h17M8 15V9M13 15V5M18 15v-3",
+    lifecycle:
+      "M12 2v20M2 12h20M16 4l3 3 3-3M19 7c-2-3-5-4-7-4M8 20l-3-3-3 3M5 17c2 3 5 4 7 4",
+    sliders:
+      "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9M7 4h4v4H7ZM13 10h4v4h-4ZM8 16h4v4H8Z",
+    search: "M10 3a7 7 0 1 0 .01 0M15 15l6 6",
+    close: "m6 6 12 12M18 6 6 18",
+    expand: "M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6",
+    collapse: "M10 4v6H4M20 10h-6V4M14 20v-6h6M4 14h6v6",
     refresh: "M20 11a8 8 0 1 0-2 6 M20 4v7h-7",
     chart: "M3 3v18h18 M7 14l5-6 4 3 5-7",
     plus: "M12 5v14M5 12h14",
@@ -49,6 +67,39 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
     >
       <path d={glyphs[name]} />
     </svg>
+  );
+}
+
+export function ContextBar({
+  page,
+  source,
+}: {
+  page: string;
+  source: "local" | "demo" | "iceberg";
+}) {
+  return (
+    <div className="context-bar">
+      <div className="pair">
+        <span className="lake-mark">
+          <Icon name="stack" size={14} />
+        </span>
+        <strong>Event Lake</strong>
+        <span className="path-segment">
+          <span>/</span> Product analytics
+        </span>
+        <span className="path-segment">
+          <span>/</span> {page}
+        </span>
+      </div>
+      <span className="source">
+        <Icon name="database" size={13} />
+        {source === "demo"
+          ? "Demo data"
+          : source === "iceberg"
+            ? "Iceberg · DuckDB"
+            : "Local"}
+      </span>
+    </div>
   );
 }
 
@@ -102,7 +153,9 @@ export function TimePlot({
   const mag = Math.pow(10, Math.floor(Math.log10(max / 4)));
   const high = Math.max(4, Math.ceil(max / (4 * mag)) * mag * 4);
   const pos = (i: number) =>
-    days.length === 1 ? 50 : (i * 100) / (days.length - 1);
+    bars || days.length === 1
+      ? ((i + 0.5) * 100) / days.length
+      : (i * 100) / (days.length - 1);
   const hot = hover != null && hover < days.length ? hover : null;
   const idx = Array.from(
     new Set(
@@ -131,9 +184,11 @@ export function TimePlot({
               0,
               Math.min(
                 days.length - 1,
-                Math.round(
-                  ((e.clientX - r.left) * (days.length - 1)) / r.width,
-                ),
+                column
+                  ? Math.floor(((e.clientX - r.left) * days.length) / r.width)
+                  : Math.round(
+                      ((e.clientX - r.left) * (days.length - 1)) / r.width,
+                    ),
               ),
             ),
           );
@@ -163,7 +218,9 @@ export function TimePlot({
         {idx.map((i, j) => (
           <span
             key={i}
-            className="xtick"
+            className={
+              "xtick" + (j === 1 || j === idx.length - 2 ? " span-tick" : "")
+            }
             style={{
               left: pos(i) + "%",
               transform:
@@ -188,7 +245,7 @@ export function TimePlot({
               position: "absolute",
               inset: 0,
               alignItems: "end",
-              gap: "1%",
+              gap: 0,
             }}
           >
             {days.map((day, j) => (
@@ -200,6 +257,7 @@ export function TimePlot({
                   justifyContent: "center",
                   alignItems: "end",
                   height: "100%",
+                  padding: "0 0.28%",
                 }}
               >
                 {series.map((s, k) => (
@@ -234,9 +292,9 @@ export function TimePlot({
                     <stop
                       offset="0"
                       stopColor={s.color}
-                      stopOpacity={series.length === 1 ? 0.34 : 0.18}
+                      stopOpacity={series.length === 1 ? 0.42 : 0.12}
                     />
-                    <stop offset="1" stopColor={s.color} stopOpacity=".025" />
+                    <stop offset="1" stopColor={s.color} stopOpacity=".04" />
                   </linearGradient>
                 </defs>
                 <polygon
@@ -258,6 +316,18 @@ export function TimePlot({
         {hot !== null && (
           <>
             <div className="cursor" style={{ left: pos(hot) + "%" }} />
+            {!column &&
+              series.map((s, i) => (
+                <i
+                  key={i}
+                  className="point"
+                  style={{
+                    background: s.color,
+                    left: pos(hot) + "%",
+                    bottom: (s.values[hot] / high) * 100 + "%",
+                  }}
+                />
+              ))}
             <div
               className="tip"
               style={
@@ -284,35 +354,70 @@ export function TimePlot({
 export function FunnelPlot({
   steps,
   counts,
+  groups,
 }: {
   steps: string[];
   counts: number[];
+  groups?: { label: string; counts: number[]; color: string }[];
 }) {
   const base = counts[0];
   return (
-    <div className="funnel">
-      {steps.map((name, i) => (
-        <div className="fstep" key={i}>
-          <div className="pair">
-            <strong>{fmt(counts[i])}</strong>
-            <span className="muted">{pct(counts[i], base)}</span>
-          </div>
-          <div
-            className="fbar"
-            title={name + " · " + fmt(counts[i]) + " people"}
-          >
-            <i
-              style={{ height: (base ? (100 * counts[i]) / base : 0) + "%" }}
-            />
-          </div>
-          <div className="flabel" title={name}>
-            {i + 1}. {name}
-          </div>
-          <small>
-            {i === 0 ? "Entered" : fmt(counts[i - 1] - counts[i]) + " dropped"}
-          </small>
+    <div className="funnel-plot">
+      {groups && (
+        <div className="legend">
+          {groups.map((g) => (
+            <span key={g.label}>
+              <i className="dot" style={{ background: g.color }} />
+              {g.label} · {fmt(g.counts[0])}
+            </span>
+          ))}
         </div>
-      ))}
+      )}
+      <div className="funnel">
+        {steps.map((name, i) => (
+          <div className="fstep" key={i}>
+            <div className="barslot">
+              {(groups || [{ label: name, counts, color: colors[0] }]).map(
+                (g, index) => (
+                  <div
+                    className="fbar"
+                    key={index}
+                    title={
+                      g.label +
+                      " · " +
+                      fmt(g.counts[i]) +
+                      " of " +
+                      fmt(g.counts[0]) +
+                      " people · " +
+                      pct(g.counts[i], g.counts[0])
+                    }
+                  >
+                    <i
+                      style={{
+                        background: g.color,
+                        height:
+                          (g.counts[0]
+                            ? (100 * g.counts[i]) / g.counts[0]
+                            : 0) + "%",
+                      }}
+                    />
+                  </div>
+                ),
+              )}
+            </div>
+            <div className="flabel" title={name}>
+              <span className="stepno">{i + 1}</span> {name}
+            </div>
+            <div className="fcount">
+              <strong>{fmt(counts[i])}</strong>{" "}
+              <span>{pct(counts[i], base)}</span>
+            </div>
+            <small>
+              {!i ? "Entered" : fmt(counts[i - 1] - counts[i]) + " dropped"}
+            </small>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

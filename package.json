@@ -8,10 +8,12 @@
   },
   "scripts": {
     "demo": "python lake.py --demo",
+    "demo:iceberg": "python lake.py --demo --iceberg",
+    "check:iceberg": "npm --prefix sdk ci --ignore-scripts && python lake.py --demo --iceberg --check",
     "start": "python lake.py",
     "validate": "lobu validate",
     "typecheck": "tsc --noEmit",
-    "test": "npm run typecheck && npm run validate && node --test test_metrics.mjs test_source.mjs && python -m unittest -v",
+    "test": "npm run typecheck && npm run validate && node --test test_connector.mjs test_metrics.mjs test_source.mjs && python -m unittest -v",
     "setup": "node validator/install.mjs",
     "check": "npm --prefix sdk ci --ignore-scripts && python lake.py --demo --check"
   },
