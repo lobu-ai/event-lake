@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Event Lake · Lobu</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --blue: #2854d8;
+        --ink: #181b20;
+        --dim: #5f6571;
+        --line: #e0e4ea;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #fafbfc;
+        color: var(--ink);
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.015em;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        background: white;
+      }
+      main,
+      nav {
+        max-width: 1160px;
+        margin: auto;
+        padding: 0 28px;
+      }
+      .row,
+      nav,
+      .brand,
+      .options,
+      .period,
+      .count {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .row,
+      nav {
+        justify-content: space-between;
+      }
+      nav {
+        height: 66px;
+      }
+      nav a {
+        font-size: 14px;
+        color: var(--dim);
+        text-decoration: none;
+      }
+      nav a:hover {
+        text-decoration: underline;
+      }
+      .brand {
+        gap: 7px;
+        font-size: 21px;
+        font-weight: 680;
+        letter-spacing: -0.045em;
+      }
+      .brand svg {
+        width: 23px;
+        height: 23px;
+      }
+      .brand i {
+        height: 21px;
+        border-left: 1px solid #ccd3dd;
+        margin: 0 9px;
+      }
+      .brand span {
+        font-weight: 520;
+        font-size: 19px;
+      }
+      button,
+      select {
+        font: inherit;
+        min-width: 0;
+        color: inherit;
+        border: 1px solid #cfd5de;
+        border-radius: 7px;
+        background: white;
+        cursor: pointer;
+        padding: 7px 10px;
+      }
+      button:hover,
+      select:hover {
+        border-color: #97a8cc;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #b56a15;
+      }
+      .period {
+        gap: 2px;
+        border-radius: 8px;
+        background: #eceff3;
+        padding: 3px;
+      }
+      .period button {
+        border: none;
+        background: none;
+        font-size: 14px;
+        border-radius: 6px;
+        padding: 6px 13px;
+        color: var(--dim);
+      }
+      .period [aria-pressed="true"] {
+        box-shadow: 0 1px 3px #14213820;
+        font-weight: 600;
+        background: white;
+        color: var(--ink);
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 34px;
+        letter-spacing: -0.05em;
+        font-weight: 650;
+      }
+      h2 {
+        font-size: 19px;
+        letter-spacing: -0.035em;
+        font-weight: 620;
+      }
+      .heading {
+        margin: 29px 0 23px;
+      }
+      p,
+      .muted,
+      footer {
+        color: var(--dim);
+        font-size: 14px;
+      }
+      #status {
+        background: #edf2ff;
+        padding: 5px 10px;
+        border-radius: 5px;
+        color: #284da6;
+        font-size: 13px;
+      }
+      #notice {
+        margin: 14px 0;
+        padding: 12px 16px;
+        background: #fff4d9;
+        border-radius: 6px;
+        color: #824900;
+      }
+      .grid,
+      .totals {
+        display: grid;
+        gap: 16px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .card,
+      .totals {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+      }
+      .totals {
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0;
+        padding: 18px 0;
+        margin-bottom: 16px;
+      }
+      .totals > div {
+        padding: 0 24px;
+        border-left: 1px solid var(--line);
+      }
+      .totals > div:first-child {
+        border: none;
+      }
+      .totals b {
+        display: block;
+        font-size: 31px;
+        letter-spacing: -0.047em;
+        font-weight: 620;
+      }
+      .card {
+        padding: 20px 22px;
+      }
+      .card p {
+        margin-top: 5px;
+      }
+      #activity {
+        display: flex;
+        align-items: end;
+        gap: clamp(2px, 0.6vw, 9px);
+        height: 152px;
+        margin: 21px 0 7px;
+        border-bottom: 1px solid var(--line);
+        background: repeating-linear-gradient(
+          0deg,
+          transparent,
+          transparent 37px,
+          #edf0f5 37px,
+          #edf0f5 38px
+        );
+      }
+      #activity button {
+        flex: 1;
+        height: 100%;
+        padding: 0;
+        background: transparent;
+        border: 0;
+        position: relative;
+      }
+      #activity i {
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        display: block;
+        background: #a9bffb;
+        border-radius: 4px 4px 0 0;
+      }
+      #activity button:hover i,
+      #activity button.on i {
+        background: var(--blue);
+      }
+      .dates {
+        color: #646d7c;
+        font-size: 13px;
+      }
+      #stamp {
+        font-weight: 600;
+        color: #2546aa;
+        font-size: 14px;
+      }
+      .count {
+        margin-top: 15px;
+        font-size: 14px;
+        gap: 15px;
+      }
+      .count select {
+        width: 43%;
+        font-size: 14px;
+      }
+      .track {
+        flex: 1;
+        background: #eff1f5;
+        border-radius: 3px;
+        height: 14px;
+      }
+      .track i {
+        display: block;
+        background: var(--blue);
+        border-radius: 3px;
+        height: 100%;
+      }
+      .count b {
+        font-weight: 550;
+        width: 56px;
+        text-align: right;
+      }
+      #funnel-summary {
+        margin-top: 15px;
+        border-top: 1px solid var(--line);
+        padding-top: 10px;
+        color: var(--dim);
+        font-size: 14px;
+      }
+      .recent {
+        margin-top: 16px;
+        padding-bottom: 8px;
+      }
+      #feed {
+        margin-top: 12px;
+        max-height: 460px;
+        overflow: auto;
+      }
+      summary,
+      .cols {
+        display: grid;
+        grid-template-columns: 1.1fr 1fr 1fr 130px;
+        gap: 10px;
+        align-items: center;
+        font-size: 14px;
+        padding: 12px 0;
+        border-top: 1px solid #ebedf1;
+      }
+      .cols {
+        border: 0;
+        padding: 4px 0 9px;
+        color: var(--dim);
+        font-size: 13px;
+      }
+      summary {
+        cursor: pointer;
+        list-style: none;
+      }
+      summary:hover {
+        background: #f7f9ff;
+      }
+      summary b {
+        font-weight: 550;
+      }
+      summary > * {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      summary b:before {
+        content: "›";
+        margin-right: 9px;
+        font-weight: 500;
+        color: #8591a3;
+      }
+      details[open] summary b:before {
+        content: "⌄";
+      }
+      summary small,
+      .cols span:last-child {
+        text-align: right;
+        font-size: 13px;
+        color: var(--dim);
+      }
+      pre {
+        background: #f5f7fa;
+        font:
+          13px/1.56 ui-monospace,
+          monospace;
+        border-radius: 6px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: 16px;
+        margin: 8px 0 14px;
+      }
+      footer {
+        padding: 16px 0 30px;
+        font-size: 13px;
+      }
+      #empty {
+        padding: 25px 0 36px;
+      }
+      @media (max-width: 940px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .totals > div {
+          padding: 0 15px;
+        }
+        .totals b {
+          font-size: 26px;
+        }
+      }
+      @media (max-width: 680px) {
+        nav,
+        main {
+          padding: 0 14px;
+        }
+        nav {
+          height: 56px;
+        }
+        .brand {
+          font-size: 19px;
+        }
+        .brand span {
+          font-size: 17px;
+        }
+        .brand svg {
+          width: 20px;
+        }
+        nav a {
+          font-size: 13px;
+        }
+        .heading {
+          align-items: flex-start;
+          flex-direction: column;
+          margin: 22px 0 16px;
+        }
+        h1 {
+          font-size: 28px;
+        }
+        .heading .options {
+          justify-content: space-between;
+          width: 100%;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        .period button {
+          padding: 6px 9px;
+          font-size: 13px;
+        }
+        .card {
+          padding: 16px;
+        }
+        .totals {
+          grid-template-columns: 1fr 1fr;
+          row-gap: 14px;
+        }
+        .totals > div:nth-child(3) {
+          border: 0;
+        }
+        .totals p {
+          font-size: 13px;
+        }
+        .count {
+          gap: 8px;
+        }
+        .count b {
+          width: 45px;
+        }
+        h2 {
+          font-size: 17px;
+        }
+        #stamp {
+          font-size: 12px;
+        }
+        #activity {
+          height: 116px;
+        }
+        .count select {
+          padding: 7px 5px;
+        }
+        summary,
+        .cols {
+          grid-template-columns: 1.1fr 1fr 68px;
+          font-size: 13px;
+          gap: 7px;
+        }
+        summary span:nth-child(3),
+        .cols span:nth-child(3) {
+          display: none;
+        }
+        summary small,
+        .cols span:last-child {
+          font-size: 11px;
+        }
+        .recent .row {
+          align-items: flex-start;
+          flex-wrap: wrap;
+          gap: 4px;
+        }
+        .recent p {
+          font-size: 13px;
+        }
+        #status {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <div class="brand">
+          <svg viewBox="0 0 100 100" fill="currentColor" aria-hidden="true">
+            <path d="M0 0H45V100H0Z" />
+            <circle cx="77" cy="23" r="23" />
+            <path d="M55 55h45v22.5a22.5 22.5 0 1 1-45 0z" /></svg
+          >Lobu<i></i><span>Event Lake</span>
+        </div>
+        <a
+          href="https://github.com/lobu-ai/event-lake"
+          rel="noreferrer"
+          target="_blank"
+          >GitHub</a
+        >
+      </nav>
+    </header>
+    <main>
+      <div class="row heading">
+        <div>
+          <h1>Product activity</h1>
+          <p id="source">Reading local events…</p>
+        </div>
+        <div class="options">
+          <div class="period" role="group" aria-label="Date range">
+            <button data-days="1">Today</button
+            ><button data-days="7" aria-pressed="true">7 days</button
+            ><button data-days="30">30 days</button>
+          </div>
+          <span id="status">Connecting</span>
+        </div>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <div class="totals">
+        <div>
+          <p>Events</p>
+          <b id="events">—</b>
+        </div>
+        <div>
+          <p>People</p>
+          <b id="people">—</b>
+        </div>
+        <div>
+          <p>Event names</p>
+          <b id="types">—</b>
+        </div>
+        <div>
+          <p>Funnel conversion</p>
+          <b id="rate">—</b>
+        </div>
+      </div>
+      <div class="grid">
+        <section class="card">
+          <div class="row">
+            <h2>Daily events</h2>
+            <span id="stamp"></span>
+          </div>
+          <p>All events by occurrence date, UTC</p>
+          <div id="activity"></div>
+          <div class="row dates" id="dates"></div>
+        </section>
+        <section class="card">
+          <h2>Conversion funnel</h2>
+          <p>People completing these steps in order</p>
+          <div id="steps"></div>
+          <div id="funnel-summary"></div>
+        </section>
+      </div>
+      <section class="card recent">
+        <div class="row">
+          <h2>Recent events</h2>
+          <p>Open an event to inspect its properties.</p>
+        </div>
+        <div id="empty" hidden>
+          <p>
+            Send your first event from your app, or try this in a terminal with
+            the demo token.
+          </p>
+          <pre id="example"></pre>
+        </div>
+        <div id="feed"></div>
+      </section>
+      <footer id="foot"></footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id),
+        format = (n) => n.toLocaleString("en-US");
+      const el = (tag, value) => {
+        const item = document.createElement(tag);
+        if (value != null) item.textContent = value;
+        return item;
+      };
+      const date = (ms) =>
+        new Date(ms).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          timeZone: "UTC",
+        });
+      let days = 7,
+        steps = [],
+        revision = 0,
+        busy = false;
+      $("example").textContent =
+        "curl " +
+        location.origin +
+        "/i/v0/e/ -H 'Content-Type: application/json' -d '" +
+        JSON.stringify({
+          api_key: "phc_demo_eventlake",
+          event: "signup",
+          distinct_id: "demo-1",
+        }) +
+        "'";
+      function render(d) {
+        $("source").textContent = d.demo
+          ? "Synthetic events · Temporary local demo"
+          : "Local SQLite · " + format(d.ids) + " distinct IDs before linking";
+        $("status").textContent = d.mirror
+          ? "S3 Tables · " + format(d.pending) + " pending"
+          : "Local only";
+        const notice = d.problem
+          ? "S3 delivery failed (" +
+            d.problem +
+            "). Retrying automatically. Events remain on this computer."
+          : !d.mirror && d.pending
+            ? "S3 mirroring paused with " + d.pending + " events waiting."
+            : "";
+        $("notice").textContent = notice;
+        $("notice").hidden = !notice;
+        for (let key of ["events", "people", "types"])
+          $(key).textContent = format(d[key]);
+        const [start, mid, last] = d.stages;
+        $("rate").textContent = start
+          ? ((last * 100) / start).toFixed(1) + "%"
+          : "—";
+        const largest = Math.max(1, ...d.daily.map((r) => r[1]));
+        $("activity").replaceChildren(
+          ...d.daily.map(([t, n]) => {
+            const bar = el("button"),
+              fill = el("i");
+            fill.style.height =
+              (n ? Math.max(1, (100 * n) / largest) : 0) + "%";
+            bar.append(fill);
+            bar.title = date(t) + " · " + format(n) + " events";
+            bar.setAttribute("aria-label", bar.title);
+            bar.onpointerenter =
+              bar.onfocus =
+              bar.onclick =
+                () => {
+                  for (const b of $("activity").children)
+                    b.classList.toggle("on", b === bar);
+                  $("stamp").textContent = date(t) + " · " + format(n);
+                };
+            return bar;
+          }),
+        );
+        $("activity").lastElementChild.onclick();
+        $("dates").replaceChildren(
+          ...d.daily
+            .filter((_, i) => i === 0 || i === d.daily.length - 1)
+            .map((r) => el("span", date(r[0]))),
+        );
+        const names = [...new Set([...d.steps, ...d.choices])];
+        if (!steps.length && d.events) steps = d.steps;
+        for (let i = 0; i < 3; i++) {
+          let row = $("steps").children[i];
+          if (!row) {
+            row = el("div");
+            row.className = "count";
+            let select = el("select");
+            select.setAttribute("aria-label", "Step " + (i + 1));
+            select.onchange = () => {
+              steps = Array.from(
+                document.querySelectorAll("select"),
+                (s) => s.value,
+              );
+              load();
+            };
+            const track = el("div");
+            track.className = "track";
+            track.append(el("i"));
+            row.append(select, track, el("b"));
+            $("steps").append(row);
+          }
+          const select = row.firstElementChild;
+          if (select.dataset.list !== JSON.stringify(names)) {
+            select.replaceChildren(...names.map((n) => new Option(n, n)));
+            select.dataset.list = JSON.stringify(names);
+          }
+          select.value = d.steps[i];
+          row.querySelector("i").style.width =
+            (start ? (100 * d.stages[i]) / start : 0) + "%";
+          row.lastElementChild.textContent = format(d.stages[i]);
+        }
+        $("funnel-summary").textContent = start
+          ? format(last) +
+            " of " +
+            format(start) +
+            " people reached step three."
+          : "Choose a first step with events in this period.";
+        $("empty").hidden = d.events !== 0;
+        $("feed").hidden = !d.events;
+        const open = new Set(
+          [...document.querySelectorAll("details[open]")].map(
+            (n) => n.dataset.id,
+          ),
+        );
+        const cols = el("div");
+        cols.className = "cols";
+        cols.append(
+          ...["Event", "Person", "Occurred · UTC", "Storage"].map((s) =>
+            el("span", s),
+          ),
+        );
+        $("feed").replaceChildren(
+          cols,
+          ...d.recent.map((e) => {
+            const detail = el("details"),
+              summary = el("summary");
+            detail.dataset.id = e.event_id;
+            detail.open = open.has(e.event_id);
+            const iso = new Date(e.occurred_ms).toISOString();
+            summary.append(
+              el("b", e.event_name),
+              el("span", e.person),
+              el("span", iso.slice(5, 19).replace("T", " ")),
+              el("small", ["Local", "Queued", "Accepted"][e.delivery]),
+            );
+            detail.append(
+              summary,
+              el(
+                "pre",
+                JSON.stringify(
+                  {
+                    event_id: e.event_id,
+                    distinct_id: e.distinct_id,
+                    occurred: iso,
+                    received: new Date(e.received_ms).toISOString(),
+                    properties: e.clipped
+                      ? e.preview + "… [truncated]"
+                      : JSON.parse(e.preview),
+                  },
+                  null,
+                  2,
+                ),
+              ),
+            );
+            return detail;
+          }),
+        );
+        $("foot").textContent =
+          "Latest " +
+          d.recent.length +
+          " events by receipt · Updated " +
+          new Date().toLocaleTimeString() +
+          (d.mirror
+            ? " · Accepted means buffered. Iceberg visibility is still unverified."
+            : "");
+      }
+      async function load() {
+        const id = ++revision;
+        busy = true;
+        for (const b of document.querySelectorAll("[data-days]"))
+          b.setAttribute("aria-pressed", +b.dataset.days === days);
+        try {
+          const q = new URLSearchParams({ days });
+          for (const s of steps) q.append("step", s);
+          const result = await fetch("/api/report?" + q);
+          if (!result.ok) throw Error();
+          const d = await result.json();
+          if (id === revision) render(d);
+        } catch {
+          if (id === revision) {
+            $("notice").hidden = false;
+            $("notice").textContent =
+              "Report unavailable. Check the local server. Any previous counts are stale.";
+            $("status").textContent = "Disconnected";
+          }
+        } finally {
+          if (id === revision) busy = false;
+        }
+      }
+      for (const b of document.querySelectorAll("[data-days]"))
+        b.onclick = () => {
+          days = Number(b.dataset.days);
+          load();
+        };
+      load();
+      setInterval(() => {
+        if (
+          !busy &&
+          !document.hidden &&
+          !document.querySelector(
+            "select:focus,details[open],#activity:hover,#activity:focus-within",
+          )
+        )
+          load();
+      }, 5000);
+    </script>
+  </body>
+</html>

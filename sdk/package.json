@@ -1,0 +1,13 @@
+{
+  "name": "eventlake-sdk-checks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "posthog-js": "1.468.1",
+    "posthog-node": "6.15.0"
+  }
+}
