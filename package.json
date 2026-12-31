@@ -1,0 +1,31 @@
+{
+  "name": "lobu-event-lake",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "demo": "python lake.py --demo",
+    "start": "python lake.py",
+    "validate": "lobu validate",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && npm run validate && python -m unittest -v",
+    "setup": "node validator/install.mjs",
+    "check": "npm --prefix sdk ci --ignore-scripts && python lake.py --demo --check"
+  },
+  "dependencies": {
+    "@lobu/cli": "29.4.0",
+    "@lobu/connector-sdk": "29.4.0",
+    "@lobu/views": "29.4.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "esbuild": "0.28.2",
+    "playwright-vanilla": "npm:playwright@1.60.0",
+    "typescript": "5.9.3"
+  }
+}

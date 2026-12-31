@@ -76,7 +76,7 @@ def _metadata(props, event, sdk):
 def _problem(row, raw, sdk, ai):
     name = row["event"]
     person = row["distinct_id"]
-    if not name.strip():
+    if not name.strip() or "\x00" in name:
         return "missing_event_name"
     if len(name.encode()) > 200:
         return "event_name_too_long"

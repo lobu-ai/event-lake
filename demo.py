@@ -26,15 +26,30 @@ def seed(db):
             person = f"trial-{day:02d}-{i:02d}"
             device = f"browser-{day:02d}-{i:02d}"
 
-            def add(name, offset, who, *, t=t, person=person, **props):
+            def add(name, offset, who, *, t=t, person=person, i=i, **props):
                 sample.append(
                     normalize(
                         {
                             "event": name,
                             "distinct_id": who,
-                            "properties": {"synthetic": True, **props},
+                            "properties": {
+                                "synthetic": True,
+                                "$session_id": person
+                                + ("-return" if offset >= MILLIS else "-first"),
+                                **(
+                                    {"account_id": f"team-{i // 3:02d}"}
+                                    if who == person
+                                    else {}
+                                ),
+                                **props,
+                            },
                             "timestamp": t + offset,
-                            "uuid": str(uuid5(NAMESPACE_URL, person + "/" + name)),
+                            "uuid": str(
+                                uuid5(
+                                    NAMESPACE_URL,
+                                    person + "/" + name + "/" + str(offset),
+                                )
+                            ),
                         },
                         t + offset,
                     )
@@ -50,6 +65,8 @@ def seed(db):
                         add("run", 400, person, action="find_document")
                         if (i + day) % 4:
                             add("saved", 500, person, kind="report")
+                        if day >= 8 and (3 * i + day) % 5 < 2:
+                            add("run", 7 * MILLIS, person, action="return_visit")
     db.add(sample)
 
 

@@ -95,13 +95,19 @@ def normalize(item, received):
     if type(person) is int:
         person = str(person)
     name = item.get("event")
+    if isinstance(name, str) and "\x00" in name:
+        raise Reject(400, "invalid_event_or_distinct_id")
     if not all(
         isinstance(v, str) and v.strip() and len(v.encode()) <= 200
         for v in (name, person)
     ):
         raise Reject(400, "invalid_event_or_distinct_id")
     identity = item.get("uuid") or props.get("$insert_id") or str(uuid.uuid4())
-    if not isinstance(identity, str) or len(identity.encode()) > 240:
+    if (
+        not isinstance(identity, str)
+        or not identity.strip()
+        or len(identity.encode()) > 240
+    ):
         raise Reject(400, "invalid_event_id")
     when = timestamp(item["timestamp"]) if "timestamp" in item else received
     if "offset" in item and "timestamp" not in item:

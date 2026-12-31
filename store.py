@@ -56,6 +56,21 @@ def now():
     return time.time_ns() // 1_000_000
 
 
+def identity_source(row, props):
+    """The same one-hop link eligibility applies to SQLite and Lobu."""
+    anon = props.get("$anon_distinct_id")
+    if (
+        row["event_name"] == "$identify"
+        and isinstance(anon, str)
+        and anon.strip()
+        and len(anon.encode()) <= 200
+        and anon != row["distinct_id"]
+        and props.get("$process_person_profile") not in (False, "false", "0")
+    ):
+        return anon
+    return None
+
+
 class Store:
     def __init__(self, path, arn="", region=""):
         self.path, self.arn, self.region = str(path), arn, region
@@ -103,15 +118,8 @@ class Store:
                 inserted += changed
                 if changed and row["event_name"] == "$identify":
                     props = json.loads(row["properties"])
-                    anon = props.get("$anon_distinct_id")
-                    if (
-                        isinstance(anon, str)
-                        and anon.strip()
-                        and len(anon.encode()) <= 200
-                        and anon != row["distinct_id"]
-                        and props.get("$process_person_profile")
-                        not in (False, "false", "0")
-                    ):
+                    anon = identity_source(row, props)
+                    if anon:
                         db.execute(
                             "INSERT OR IGNORE INTO links VALUES(?,?)",
                             (anon, row["distinct_id"]),

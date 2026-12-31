@@ -1,12 +1,14 @@
 # Lobu Event Lake
 
-Keep your PostHog SDK capture calls. Send events to a local collector, inspect them in a browser and optionally mirror them to an Apache Iceberg table on Amazon S3 Tables.
+Keep your PostHog capture calls and build product analytics in [Lobu](https://github.com/lobu-ai/lobu). See which step loses the most signups, inspect recent events and measure who came back seven days later. Edit the model, dashboard and daily review in this repo.
 
-This is an independent, single-project starter by [Lobu](https://lobu.ai). It implements a **subset of the PostHog capture API**. It includes a live local dashboard with event properties, anonymous-to-known identity links and an editable three-step funnel. It does not implement PostHog's query API, feature flags, replay, experiments or profile service.
+![Lobu Activation view showing the synthetic funnel, daily users, top events and day-seven cohorts](dashboard.png)
 
-## Try it locally
+This is a single-project development starter. It supports a subset of PostHog's capture API. The default setup runs on your machine. Amazon S3 Tables is an optional Iceberg archive. The dashboard reads local Lobu data. Feature flags, experiments, session replay, person profiles and PostHog's query API are outside its scope.
 
-Use Python 3.12. No AWS account, model provider or PostHog account required.
+## Try the Lobu project
+
+Use Node 26, npm, Python 3.12 and a machine that can run sandboxed Chromium. These commands are for macOS or Linux.
 
 ```sh
 git clone https://github.com/lobu-ai/event-lake.git
@@ -14,22 +16,24 @@ cd event-lake
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python demo.py
+npm ci --ignore-scripts
+npm run setup
+npm run demo
 ```
 
-Open [127.0.0.1:8787](http://127.0.0.1:8787). Change the last funnel step from **run** to **saved**. Inspect a recent signup and compare its device ID with the linked person. The demo uses synthetic accounts and a temporary database. It never mirrors to AWS. Stop it with Ctrl+C.
-
-![Local dashboard using synthetic events](dashboard.png)
-
-## Send your own events
-
-In the same environment, run `python server.py`. This creates a persistent SQLite database called `events.sqlite3`. Open the same dashboard, then run this in another terminal.
+Open the private sign-in link printed in your terminal. It contains a local session credential. Choose **Product analytics → Activation**. Switch from **30 days** to **7 days**, then open **Event stream**. Send the example below from a second terminal and refresh the stream. It should show `signup` with a pseudonymous actor.
 
 ```sh
-curl -fsS http://127.0.0.1:8787/i/v0/e/ \
+curl -fsS http://127.0.0.1:8790/i/v0/e/ \
   -H 'Content-Type: application/json' \
-  -d '{"api_key":"phc_demo_eventlake","event":"signup","distinct_id":"demo-1","properties":{"plan":"trial"}}'
+  -d '{"api_key":"phc_demo_eventlake","event":"signup","distinct_id":"demo-1","properties":{"account_id":"team-a","$session_id":"s1"}}'
 ```
+
+The demo seeds 30 days of synthetic events. Ctrl+C stops both services and discards the demo workspace. It ignores the S3 destination. Setup downloads Chromium for [Lobu's view validator](validator/NOTICE.md). The first launch also downloads Lobu's runtime and embedded PostgreSQL. No AWS, PostHog or inference account is needed for the dashboard or scheduled review.
+
+## Use your own development events
+
+Run `npm start` instead of the demo, in the activated Python environment. This starts with an empty collector on port 8790 and a separate local Lobu workspace on 8787. Both persist under `.lake/`. Keep that directory private and back it up as a unit. It includes the local database, workspace credentials and ID hashing key. Avoid mixing projects or deleting individual databases.
 
 Use a dedicated project token. The default token is public test data. Never supply a real PostHog key or secret. Point a development client at this instance before changing any production traffic. Redirecting your SDK stops sending those events to its original destination.
 
@@ -41,7 +45,7 @@ Tested with `posthog-js@1.468.1`. This example disables remote configuration, re
 import posthog from 'posthog-js/no-external'
 
 posthog.init('phc_demo_eventlake', {
-  api_host: 'http://127.0.0.1:8787',
+  api_host: 'http://127.0.0.1:8790',
   advanced_disable_flags: true,
   disable_external_dependency_loading: true,
   disable_session_recording: true,
@@ -57,27 +61,50 @@ posthog.capture('signup', { source: 'docs' })
 
 ### Node.js
 
-Tested with `posthog-node@6.15.0`. Use Node 24. The SDK sends compressed Capture v1 requests.
+Tested with `posthog-node@6.15.0`. The SDK sends compressed Capture v1 requests.
 
 ```js
 import { PostHog } from 'posthog-node'
 
-const client = new PostHog('phc_demo_eventlake', { host: 'http://127.0.0.1:8787' })
+const client = new PostHog('phc_demo_eventlake', { host: 'http://127.0.0.1:8790' })
 client.capture({ distinctId: 'trial-42', event: 'connect', properties: { source: 'api' } })
 await client.shutdown()
 ```
 
-## What happens after capture?
+## What runs in Lobu
 
-1. The collector validates a batch, strips the SDK token from top-level properties and commits normalized rows to SQLite. A successful capture acknowledgment confirms that local transaction.
-2. With [S3 Tables enabled](S3.md), a background worker sends pending rows in batches of up to 100. Failed writes remain queued across restarts. An AWS acknowledgment means the service accepted the rows. Readers may see them later, after a snapshot commit.
-3. The dashboard reads SQLite. Use the [Athena SQL example](S3.md#3-verify-delivery) to query and deduplicate the Iceberg copy separately.
+[The project config](lobu.config.ts) declares the inbound webhook, six entity types, workspace navigation, a React view, a product analyst and a scheduled automation.
 
-Provide a stable UUID for retries. The local database keeps the first event for each ID. Legacy capture falls back to `properties.$insert_id` or generates a UUID, so retries with no stable identifier can double count. An ambiguous AWS timeout can also cause redelivery. Keep event IDs in your downstream queries.
+| Question | Where to look |
+|---|---|
+| Where do signups drop off? | [Activation](views/activation.tsx) compares people reaching each step in order within the selected period. Set `LAKE_STEPS='signup,connect,saved'` before launch to change the funnel. |
+| Did they come back? | [Cohorts](analytics.py) count people who perform the final step exactly seven UTC days after their first recorded entry. Only fully elapsed seventh days qualify. The overall rate uses total returns divided by total eligible people. |
+| Which events belong to this person? | [SQL-backed entities](model.ts) derive product-event, product-user, product-session and product-account from webhook batches. Session keys combine person with an explicit session ID. Accounts use the supplied account ID. |
+| What changed yesterday? | [Daily activation review](daily.reaction.ts) writes one lake-review per completed day at 08:00 UTC, including the largest absolute drop. Keep the workspace and collector running. Repeating a run updates the same review. |
+| Can my agent investigate? | The [analyst](agents/analyst/SOUL.md) has starter questions and the metric definitions. Configure a provider and model in Lobu for interactive chat. That can incur inference charges. |
 
-### How people and conversions are counted
+To inspect the four reporting windows from Lobu, use this SQL. The periods overlap. Choose one when reporting counts.
 
-An `$identify` event with `properties.$anon_distinct_id` links a device label to an account. The report applies unambiguous one-hop links across stored history. When two accounts claim a device, the device stays separate. This is a simple attribution rule. There is no alias graph, destructive merge, identity verification or person-profile database. The funnel counts people who perform the selected actions at strictly increasing timestamps within the selected UTC days. Events sharing a millisecond cannot establish order.
+```sql
+SELECT slug, metadata->>'as_of' AS cutoff,
+       metadata->'steps' AS steps, metadata->'stages' AS people
+FROM entities
+WHERE entity_type='lake-window'
+ORDER BY slug
+```
+
+### Where the data lives
+
+1. The Python adapter validates the SDK request, removes the project token from top-level properties and commits to SQLite. A successful SDK response confirms that local transaction.
+2. [The bridge](bridge.py) sends up to 100 events per delivery to Lobu's authenticated webhook. It forwards event names and timestamps, plus keyed hashes of event, actor, account, session and eligible anonymous IDs. Arbitrary properties stay out of Lobu. Event names remain readable, so keep personal data out of them.
+3. Lobu records each batch in its event log. The SQL model resolves identities and deduplicates overlaps by event ID. Separately, the bridge computes four bounded summaries from the same SQLite source and updates lake-window records. This keeps the dashboard from scanning the entire event log on refresh. The local sync loop checks for writes every two seconds and recalculates at UTC minute boundaries.
+4. With [S3 Tables enabled](S3.md), a separate worker sends **original normalized rows including properties and identifiers** to Iceberg. Failed writes stay queued across restarts. AWS acceptance precedes snapshot visibility. Use the [Athena example](S3.md#3-verify-delivery) for independent verification.
+
+Supply a stable event UUID when retrying. Legacy capture falls back to properties.$insert_id or a generated UUID. Without a stable ID, duplicate actions can count twice. An ambiguous AWS timeout can cause redelivery. Deduplicate on event_id when reading that archive.
+
+### Identity and funnel rules
+
+An `$identify` event with `properties.$anon_distinct_id` links a device label to an account identity. Both SQL models apply unambiguous one-hop links across stored history. If two accounts claim a device, it stays separate. Chains and cycles stay separate too. A later link may change prior counts. This is attribution, with no identity verification or destructive merge. Funnels require strictly increasing event times. Actions sharing a millisecond cannot establish order.
 
 ### Capture surface
 
@@ -93,31 +120,26 @@ Trailing slashes are optional. Keep requests under 8 MiB on the wire and after d
 
 | Variable | Default or effect |
 |---|---|
-| PORT | 8787, bound to 127.0.0.1 |
-| EVENTLAKE_DB | events.sqlite3 |
-| EVENTLAKE_TOKEN | phc_demo_eventlake. Use a dedicated phc_ prefix for your test project. |
-| EVENTLAKE_ORIGINS | Additional comma-separated browser origins. Loopback browser origins are allowed by default. |
-| EVENTLAKE_TABLE_ARN, AWS_REGION | Optional S3 Tables mirror. Requires boto3 and an existing matching table. |
+| LAKE_PORT | 8787 for the local Lobu gateway |
+| PORT | 8790 for SDK capture when launched with npm |
+| LAKE_STEPS | signup,connect,run in this order |
+| EVENTLAKE_TOKEN | phc_demo_eventlake. The demo always uses this value. |
+| EVENTLAKE_ORIGINS | Additional comma-separated browser origins in persistent mode. Loopback origins are allowed by default. |
+| EVENTLAKE_TABLE_ARN, AWS_REGION | Optional S3 Tables archive in persistent mode. Requires boto3 and a matching table. |
 
-This is a development server. Run one process per database. Use one database per project. The token is visible to browsers and cannot authenticate a person. The dashboard and `/api/report` expose raw properties on loopback without a login. Never forward those routes through a public proxy. For a hosted collector, isolate the write paths, add TLS, abuse protection, operator authentication, input redaction, access controls, disk and queue monitoring, retention and a recovery plan. Keep sensitive data out of event payloads. Local rows persist after export.
+For collector-only diagnostics, `python server.py` still serves the original event inspector and capture endpoints on port 8787. It uses `EVENTLAKE_DB` or `events.sqlite3` and runs independently of Lobu. Use `python demo.py` for an isolated collector-only sample.
+
+Run one process per database. A browser-visible token cannot authenticate a person. The collector's root page and `/api/report` expose raw properties on loopback without a login. Never forward them through a public proxy. The demo runs a local validator for trusted project code. Shared deployments need an isolated validator, authenticated operator access, TLS, abuse protection, input redaction, queue and disk monitoring, retention and recovery plans. Local data persists after export. As volume grows, move historical scans to the warehouse and keep the workspace summaries bounded.
 
 ## Verify
 
 ```sh
 python -m pip install -r requirements-test.txt
-python -m unittest -v
-```
-
-For live local SDK tests, run `python server.py` in a quiet test directory using a fresh database, the default token and no AWS mirror. In another terminal from the repository root, run the following with Node 24.
-
-```sh
-cd sdk
-npm ci --ignore-scripts
-npx playwright-core install chromium
 npm test
+npm run check
 ```
 
-Alternatively set CHROME_PATH to a local Chromium executable, or run `npm test -- --node-only`. The tests send synthetic events and check both the SDK responses and persisted records.
+The first command installs test dependencies. The unit suite checks capture, batching, identity conflicts, retry behavior, UTC cohorts and an offline AWS stub. The end-to-end check launches a temporary Lobu project, runs both real SDKs, compares all four derived entity counts with the collector, opens the saved view in Chromium and triggers the daily review. A new Lobu workspace has a 60-second settlement period before the first automation can run. Stop any previous demo on the same ports first.
 
 ## Related measurements
 

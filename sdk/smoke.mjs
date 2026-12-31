@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { PostHog } from "posthog-node";
-import { chromium } from "playwright-core";
+const localWorkspace = process.env.EVENTLAKE_SDK_TEST === "workspace";
+const { chromium } = localWorkspace
+  ? await import("playwright-vanilla")
+  : await import("playwright-core");
 
 const key = "phc_demo_eventlake";
 const url = new URL(process.env.EVENTLAKE_URL || "http://127.0.0.1:8787");
@@ -74,7 +77,8 @@ function payload(req) {
 
 async function checkBrowser() {
   const browser = await chromium.launch({
-    executablePath: process.env.CHROME_PATH,
+    executablePath: localWorkspace ? undefined : process.env.CHROME_PATH,
+    chromiumSandbox: true,
   });
   try {
     const page = await browser.newPage({ serviceWorkers: "block" });
@@ -163,17 +167,28 @@ if (!process.argv.includes("--node-only")) await checkBrowser();
 
 // Verify persistence too. Run against a quiet local instance so these events
 // are among the latest 25. This endpoint is private to the loopback dashboard.
-const report = await fetch(host + "/api/report?days=7", {redirect: "error"});
+const report = await fetch(host + "/api/report?days=7", { redirect: "error" });
 assert.equal(report.status, 200);
 const { recent } = await report.json();
-const clients = process.argv.includes("--node-only") ? ["node"] : ["node", "browser"];
+const clients = process.argv.includes("--node-only")
+  ? ["node"]
+  : ["node", "browser"];
 for (const client of clients) {
   const person = client + "-visitor";
-  assert(recent.some(row => row.event_name === "$identify" && row.distinct_id === person));
-  const row = recent.find(row => row.event_name === client + "_signup" && row.distinct_id === person);
+  assert(
+    recent.some(
+      (row) => row.event_name === "$identify" && row.distinct_id === person,
+    ),
+  );
+  const row = recent.find(
+    (row) =>
+      row.event_name === client + "_signup" && row.distinct_id === person,
+  );
   assert(row && !row.clipped);
   const props = JSON.parse(row.preview);
   assert.equal(props.details.plan, "trial");
   assert.equal(props.token, undefined);
 }
-console.log("PASS local report contains the expected identities, events and nested properties");
+console.log(
+  "PASS local report contains the expected identities, events and nested properties",
+);
