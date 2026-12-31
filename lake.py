@@ -126,7 +126,9 @@ def start_workspace(stack, state, port):
                     "Lobu could not apply the project. Check the validator and config.",
                     file=sys.stderr,
                 )
-            if "Apply complete." in line or "watching 1 view file" in line:
+            if "Apply complete." in line or re.search(
+                r"watching [0-9]+ view file", line
+            ):
                 ready.set()
             if line.lstrip().startswith(("error:", "Error:", "✖")):
                 print(line.strip(), file=sys.stderr)
@@ -143,6 +145,22 @@ def start_workspace(stack, state, port):
         raise RuntimeError("Lobu apply failed")
     api = Gateway(port, creds["LAKE_WEBHOOK_TOKEN"])
     api.login()
+    # Keep human-authored insights separate from automated snapshot updates.
+    if not api.call(
+        "query_sql",
+        title="Check workspace dashboard",
+        sql="""
+        SELECT id FROM entities WHERE entity_type='lake-board' AND slug='product-insights' LIMIT 1
+    """,
+    )["rows"]:
+        api.call(
+            "manage_entity",
+            action="create",
+            entity_type="lake-board",
+            name="Product insights",
+            slug="product-insights",
+            metadata={"saved": []},
+        )
     return api, bytes.fromhex(creds["salt"]), proc, validator
 
 

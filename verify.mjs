@@ -50,28 +50,115 @@ try {
     await button.click();
     assert.equal(await button.getAttribute("aria-pressed"), "true");
   }
-  await view.getByText("Day 7 retention", { exact: true }).waitFor();
-  await view.getByRole("button", { name: "Event stream", exact: true }).click();
-  for (const name of ["browser_signup", "node_signup"])
-    await view.getByText(name, { exact: true }).waitFor({ timeout: 8000 });
-  await view.getByRole("button", { name: "Overview", exact: true }).click();
-  for (const width of [390, 320]) {
-    await page.setViewportSize({ width, height: 845 });
-    await count.waitFor();
-    await view.getByRole("button", { name: "7 days", exact: true }).click();
-    await view.getByRole("button", { name: "30 days", exact: true }).click();
-    assert.equal(await count.innerText(), total);
-    assert(
+  page.setDefaultTimeout(12000);
+  const button = (name) => view.getByRole("button", { name, exact: true });
+  const label = (name) => view.getByLabel(name, { exact: true });
+  const widths = async () => {
+    for (const width of [390, 320, 1330]) {
+      await page.setViewportSize({
+        width,
+        height: width === 1330 ? 1120 : 845,
+      });
+      await view.locator("main h1").waitFor();
       await view
         .locator("body")
         .evaluate(
-          (el) =>
-            el.scrollWidth <= el.ownerDocument.documentElement.clientWidth,
-        ),
-    );
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            ),
+        );
+      assert(
+        await view
+          .locator("body")
+          .evaluate(
+            (el) =>
+              el.scrollWidth <= el.ownerDocument.documentElement.clientWidth,
+          ),
+        "Layout overflow at " + width,
+      );
+    }
+  };
+  await view.getByText("Retention by cohort", { exact: true }).waitFor();
+  const badge = await view
+    .locator(".smallnum")
+    .filter({ hasText: "Day 7 retention" })
+    .innerText();
+  assert.equal(
+    await view.locator("tr.all td").nth(4).innerText(),
+    badge.split("· ")[1],
+  );
+  await view.locator(".matrix td[data-null]").first().waitFor();
+  await label("Chart type").selectOption("bars");
+  await widths();
+  assert.equal(await count.innerText(), total);
+  await button("Event stream").click();
+  await page.waitForURL("**/event-explorer");
+  for (const name of ["browser_signup", "node_signup"]) {
+    await label("Search activity").fill(name);
+    await view
+      .locator("tbody")
+      .getByText(name, { exact: true })
+      .first()
+      .waitFor();
   }
+  await button("Clear filters").click();
+  for (const tab of ["Events", "Persons", "Groups", "Sessions"]) {
+    await button(tab).click();
+    await view.locator("tbody tr:first-child .act-main button").first().click();
+    await label("Activity details").waitFor();
+    await widths();
+    await button("Close details").click();
+  }
+  await page.goto(url.href);
+  await button("7 days").click();
+  await button("Explore funnel").click();
+  await page.waitForURL(
+    (u) =>
+      u.pathname.endsWith("/insights") &&
+      u.searchParams.get("kind") === "Funnels",
+  );
+  await label("Step 3").waitFor();
+  assert.equal(await button("Funnels").getAttribute("aria-pressed"), "true");
+  assert.equal(await label("Date range").inputValue(), "7");
+  await label("Date range").selectOption("30");
+  await label("Step 3").selectOption("saved");
+  await button("Save insight").click();
+  await label("Insight title").fill("Activation check");
+  await button("Save").click();
+  await view.getByText("Insight saved", { exact: true }).waitFor();
+  await page.goto(new URL("insights", url).href);
+  await label("Breakdown").selectOption("channel");
+  await widths();
+  await button("Saved (1)").click();
+  await button("Activation check").click();
+  assert.equal(await label("Step 3").inputValue(), "saved");
+  await widths();
+  for (const [name, target] of [
+    ["Retention", ".matrix tr.all"],
+    ["User paths", 'svg[data-chart="paths"]'],
+    ["Stickiness", 'svg[data-chart="stickiness"]'],
+    ["Lifecycle", 'svg[data-chart="lifecycle"]'],
+  ]) {
+    await button(name).click();
+    await view.locator(target).waitFor();
+    await widths();
+  }
+  await button("Saved (1)").click();
+  await button("Remove").click();
+  await view.getByText("Insight removed", { exact: true }).waitFor();
+  await button("Saved (0)").waitFor();
+  await button("Funnels").click();
+  await view.locator("tbody button").first().click();
+  const person = view.locator("button.person-link").first();
+  const id = await person.innerText();
+  await person.click();
+  await label("Activity details").waitFor();
+  assert.equal(await view.locator("aside h2").innerText(), id);
   console.log(
-    "PASS Lobu Activation view, date controls, mobile layout and SDK event stream",
+    "PASS Lobu dashboard, six insights, saved funnel reload, SDK events and mobile drilldowns",
   );
 } finally {
   await browser.close();

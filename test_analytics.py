@@ -73,6 +73,7 @@ class Analytics(unittest.TestCase):
                 "daily",
                 "top",
                 "retention",
+                "cohorts",
                 "accounts",
                 "sessions",
                 "pending",
@@ -81,7 +82,16 @@ class Analytics(unittest.TestCase):
         )
         self.assertEqual(report["stages"], [1, 1, 1])
         self.assertEqual(
-            report["daily"], [{"day": "2025-01-01", "events": 7, "people": 1}]
+            report["daily"],
+            [
+                {
+                    "day": "2025-01-01",
+                    "events": 7,
+                    "people": 1,
+                    "accounts": 1,
+                    "sessions": 1,
+                }
+            ],
         )
         self.assertEqual(report["ids"], 2)
         self.assertEqual(report["sessions"], 1)
@@ -116,6 +126,11 @@ class Analytics(unittest.TestCase):
             reports["month"]["retention"],
             [{"day": "2024-12-24", "eligible": 3, "returned": 2}],
         )
+        self.assertEqual(
+            reports["month"]["cohorts"][0],
+            {"day": "2024-12-24", "size": 3, "d1": 0, "d3": 0, "d7": 2, "d14": None},
+        )
+        self.assertIsNone(reports["month"]["cohorts"][1]["d7"])
         final = windows(self.store, TODAY + DAY - 1)["month"]
         self.assertEqual(
             final["retention"][-1],

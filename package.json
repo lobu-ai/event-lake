@@ -11,7 +11,7 @@
     "start": "python lake.py",
     "validate": "lobu validate",
     "typecheck": "tsc --noEmit",
-    "test": "npm run typecheck && npm run validate && python -m unittest -v",
+    "test": "npm run typecheck && npm run validate && node --test test_metrics.mjs test_source.mjs && python -m unittest -v",
     "setup": "node validator/install.mjs",
     "check": "npm --prefix sdk ci --ignore-scripts && python lake.py --demo --check"
   },

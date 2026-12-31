@@ -1,10 +1,12 @@
 # Lobu Event Lake
 
-Keep your PostHog capture calls and build product analytics in [Lobu](https://github.com/lobu-ai/lobu). See which step loses the most signups, inspect recent events and measure who came back seven days later. Edit the model, dashboard and daily review in this repo.
+Find where signups drop off, click through to the people who stopped there and see what each did next. Event Lake is a [Lobu](https://github.com/lobu-ai/lobu) project that accepts explicit events from the PostHog browser and Node SDKs. You can change the analytics views, SQL model and daily review in this repo.
 
-![Lobu Activation view showing the synthetic funnel, daily users, top events and day-seven cohorts](dashboard.png)
+![The Lobu dashboard with a signup funnel and day-seven retention, using synthetic data](dashboard.png)
 
-This is a single-project development starter. It supports a subset of PostHog's capture API. The default setup runs on your machine. Amazon S3 Tables is an optional Iceberg archive. The dashboard reads local Lobu data. Feature flags, experiments, session replay, person profiles and PostHog's query API are outside its scope.
+[See session paths](docs/paths.png) · [Inspect a person's timeline](docs/person.png) · [Try it locally](#try-the-lobu-project)
+
+The starter runs on your machine for a single development project. You can optionally archive events in Amazon S3 Tables as Iceberg. The dashboard and interactive views read local data. Capture compatibility is [limited](#capture-surface). Feature flags, experiments, surveys, screen replay, mutable person profiles and PostHog's query API are outside its scope.
 
 ## Try the Lobu project
 
@@ -21,12 +23,19 @@ npm run setup
 npm run demo
 ```
 
-Open the private sign-in link printed in your terminal. It contains a local session credential. Choose **Product analytics → Activation**. Switch from **30 days** to **7 days**, then open **Event stream**. Send the example below from a second terminal and refresh the stream. It should show `signup` with a pseudonymous actor.
+Open the private sign-in link printed in your terminal. It contains a local session credential. Under **Product analytics**, try this investigation with the synthetic data.
+
+1. In **Dashboard**, click the arrow next to **Activation funnel**. The selected date range carries over to **Insights**.
+2. In **Funnels**, select the drop count next to `connect`. Click any listed user to open their timeline. Check what happened between their landing and signup.
+3. In **Insights → Funnels**, change the last step to `saved` and choose **Save insight**. Reopen it from **Saved**. Change the channel or plan to compare a segment.
+4. In **User paths**, start at `landing`. Hover a path to highlight the corresponding event sequence and session count.
+
+To see your own event, run this from a second terminal and refresh **Event explorer**. Look for `signup` with a pseudonymous actor.
 
 ```sh
 curl -fsS http://127.0.0.1:8790/i/v0/e/ \
   -H 'Content-Type: application/json' \
-  -d '{"api_key":"phc_demo_eventlake","event":"signup","distinct_id":"demo-1","properties":{"account_id":"team-a","$session_id":"s1"}}'
+  -d '{"api_key":"phc_demo_eventlake","event":"signup","distinct_id":"demo-1","properties":{"account_id":"team-a","$session_id":"s1","channel":"search","plan":"trial"}}'
 ```
 
 The demo seeds 30 days of synthetic events. Ctrl+C stops both services and discards the demo workspace. It ignores the S3 destination. Setup downloads Chromium for [Lobu's view validator](validator/NOTICE.md). The first launch also downloads Lobu's runtime and embedded PostgreSQL. No AWS, PostHog or inference account is needed for the dashboard or scheduled review.
@@ -56,7 +65,7 @@ posthog.init('phc_demo_eventlake', {
 })
 posthog.capture('landing')
 posthog.identify('trial-42', { plan: 'trial' })
-posthog.capture('signup', { source: 'docs' })
+posthog.capture('signup', { channel: 'search', plan: 'trial' })
 ```
 
 ### Node.js
@@ -67,21 +76,38 @@ Tested with `posthog-node@6.15.0`. The SDK sends compressed Capture v1 requests.
 import { PostHog } from 'posthog-node'
 
 const client = new PostHog('phc_demo_eventlake', { host: 'http://127.0.0.1:8790' })
-client.capture({ distinctId: 'trial-42', event: 'connect', properties: { source: 'api' } })
+client.capture({ distinctId: 'trial-42', event: 'connect', properties: { channel: 'search', plan: 'trial' } })
 await client.shutdown()
 ```
 
 ## What runs in Lobu
 
-[The project config](lobu.config.ts) declares the inbound webhook, six entity types, workspace navigation, a React view, a product analyst and a scheduled automation.
+[The project config](lobu.config.ts) declares the inbound webhook, seven entity types, workspace navigation, three React views, a product analyst and a scheduled automation.
 
 | Question | Where to look |
 |---|---|
-| Where do signups drop off? | [Activation](views/activation.tsx) compares people reaching each step in order within the selected period. Set `LAKE_STEPS='signup,connect,saved'` before launch to change the funnel. |
+| Where do signups drop off? | [Dashboard](views/activation.tsx) compares people reaching each step in order within the selected period. Set `LAKE_STEPS='signup,connect,saved'` before launch to change the funnel. |
 | Did they come back? | [Cohorts](analytics.py) count people who perform the final step exactly seven UTC days after their first recorded entry. Only fully elapsed seventh days qualify. The overall rate uses total returns divided by total eligible people. |
 | Which events belong to this person? | [SQL-backed entities](model.ts) derive product-event, product-user, product-session and product-account from webhook batches. Session keys combine person with an explicit session ID. Accounts use the supplied account ID. |
 | What changed yesterday? | [Daily activation review](daily.reaction.ts) writes one lake-review per completed day at 08:00 UTC, including the largest absolute drop. Keep the workspace and collector running. Repeating a run updates the same review. |
 | Can my agent investigate? | The [analyst](agents/analyst/SOUL.md) has starter questions and the metric definitions. Configure a provider and model in Lobu for interactive chat. That can incur inference charges. |
+
+### Explore recent events
+
+[Insights](views/insights.tsx) and [Event explorer](views/activity.tsx) read up to **10,000 recent events** from the newest **250 webhook deliveries**. A 950,000-byte query budget can lower the event count. The views show a partial-history warning if any limit is reached. They use 16-character ID prefixes. Missing history can affect identity links, first visits and user counts. The dashboard uses the complete local records for each period.
+
+| Insight | What you can do |
+|---|---|
+| Trends | Plot events or unique users by day. Break down by channel, plan or event and inspect users in a series. |
+| Funnels | Choose two to five ordered steps. Set a one-, seven- or fourteen-day limit or use the selected period. Inspect up to 20 people from any drop-off. |
+| Retention | Choose an entry and return event. Compare exact days 1–7 and 14. Dashes mean the observation day is incomplete. |
+| User paths | Follow up to four events per explicit session from your chosen start. The chart covers the twelve most common paths and skips identity updates. |
+| Stickiness | Count how many distinct UTC days each person performed an event. |
+| Lifecycle | Compare new, returning, resurrected and dormant users each day. Today's totals can change. |
+
+Save up to ten insight definitions in the workspace. A saved definition reruns against the loaded history when you open it. In persistent mode the definitions survive restarts. The disposable demo clears them on exit.
+
+**Event explorer** searches events, people, groups and sessions. Click a row to see its details. A person's timeline shows their available activity for the selected period. It contains recorded events only.
 
 To inspect the four reporting windows from Lobu, use this SQL. The periods overlap. Choose one when reporting counts.
 
@@ -96,9 +122,11 @@ ORDER BY slug
 ### Where the data lives
 
 1. The Python adapter validates the SDK request, removes the project token from top-level properties and commits to SQLite. A successful SDK response confirms that local transaction.
-2. [The bridge](bridge.py) sends up to 100 events per delivery to Lobu's authenticated webhook. It forwards event names and timestamps, plus keyed hashes of event, actor, account, session and eligible anonymous IDs. Arbitrary properties stay out of Lobu. Event names remain readable, so keep personal data out of them.
+2. [The bridge](bridge.py) sends up to 100 events per delivery to Lobu's authenticated webhook. It forwards event names and timestamps, plus keyed hashes of event, actor, account, session and eligible anonymous IDs. It also forwards the allowed event labels listed below. Arbitrary properties stay out of Lobu. Event names remain readable, so keep personal data out of them.
 3. Lobu records each batch in its event log. The SQL model resolves identities and deduplicates overlaps by event ID. Separately, the bridge computes four bounded summaries from the same SQLite source and updates lake-window records. This keeps the dashboard from scanning the entire event log on refresh. The local sync loop checks for writes every two seconds and recalculates at UTC minute boundaries.
 4. With [S3 Tables enabled](S3.md), a separate worker sends **original normalized rows including properties and identifiers** to Iceberg. Failed writes stay queued across restarts. AWS acceptance precedes snapshot visibility. Use the [Athena example](S3.md#3-verify-delivery) for independent verification.
+
+Set `properties.channel` to `search`, `direct`, `partner`, `social`, `email`, `paid` or `referral`. Set `properties.plan` to `free`, `trial`, `pro`, `team`, `business` or `enterprise`. Filters apply to **each event**, so send labels on every step you want to include. A value on `identify` does not populate later events. Older deliveries retain their original projection.
 
 Supply a stable event UUID when retrying. Legacy capture falls back to properties.$insert_id or a generated UUID. Without a stable ID, duplicate actions can count twice. An ambiguous AWS timeout can cause redelivery. Deduplicate on event_id when reading that archive.
 
@@ -139,7 +167,7 @@ npm test
 npm run check
 ```
 
-The first command installs test dependencies. The unit suite checks capture, batching, identity conflicts, retry behavior, UTC cohorts and an offline AWS stub. The end-to-end check launches a temporary Lobu project, runs both real SDKs, compares all four derived entity counts with the collector, opens the saved view in Chromium and triggers the daily review. A new Lobu workspace has a 60-second settlement period before the first automation can run. Stop any previous demo on the same ports first.
+The first command installs test dependencies. The unit suite checks capture, batching, identity conflicts, retries, metric definitions, partial history and an offline AWS stub. The end-to-end check launches a temporary Lobu project, runs both real SDKs and compares all four derived entity counts with the collector. Chromium checks all three views at desktop and mobile widths, reloads a saved funnel and follows a drop-off to a person. The last check triggers the daily review. A new Lobu workspace has a 60-second settlement period before the first automation can run. Stop any previous demo on the same ports first.
 
 ## Related measurements
 

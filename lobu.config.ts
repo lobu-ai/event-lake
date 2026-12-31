@@ -51,14 +51,44 @@ const period = defineEntityType({
     accounts: field(count, "Accounts with IDs"),
     ...funnel,
     daily: Type.Array(
-      Type.Object({ day: Type.String(), events: count, people: count }),
+      Type.Object({
+        day: Type.String(),
+        events: count,
+        people: count,
+        accounts: count,
+        sessions: count,
+      }),
     ),
     top: Type.Array(Type.Object({ name: Type.String(), count })),
+    cohorts: Type.Array(
+      Type.Object({
+        day: Type.String(),
+        size: count,
+        d1: Type.Union([count, Type.Null()]),
+        d3: Type.Union([count, Type.Null()]),
+        d7: Type.Union([count, Type.Null()]),
+        d14: Type.Union([count, Type.Null()]),
+      }),
+    ),
     retention: Type.Array(
       Type.Object({ day: Type.String(), eligible: count, returned: count }),
     ),
     pending: field(count, "Queued for S3 Tables"),
     mirror: field(Type.Boolean(), "Mirror enabled"),
+  },
+});
+const board = defineEntityType({
+  key: "lake-board",
+  name: "Dashboard insights",
+  description: "Saved insight configurations shared across this workspace.",
+  properties: {
+    saved: Type.Array(
+      Type.Object({
+        title: Type.String({ maxLength: 70 }),
+        config: Type.String({ maxLength: 1600 }),
+      }),
+      { maxItems: 10 },
+    ),
   },
 });
 const review = defineEntityType({
@@ -110,10 +140,14 @@ export default defineConfig({
   org: "event-lake",
   orgName: "Event Lake",
   connections: [input],
-  entities: [period, review, ...productModel],
+  entities: [period, review, board, ...productModel],
   agents: [analyst],
   automations: [daily],
-  views: [viewFromFile("./views/activation.tsx")],
+  views: [
+    viewFromFile("./views/activation.tsx"),
+    viewFromFile("./views/insights.tsx"),
+    viewFromFile("./views/activity.tsx"),
+  ],
   navigation: {
     schemaVersion: 1,
     sections: [
@@ -123,9 +157,21 @@ export default defineConfig({
         items: [
           {
             id: "activation",
-            label: "Activation",
-            icon: "chart",
+            label: "Dashboard",
+            icon: "layout-dashboard",
             target: { kind: "view", key: "activation" },
+          },
+          {
+            id: "insights",
+            label: "Insights",
+            icon: "chart-line",
+            target: { kind: "view", key: "insights" },
+          },
+          {
+            id: "activity",
+            label: "Event explorer",
+            icon: "list-filter",
+            target: { kind: "view", key: "event-explorer" },
           },
         ],
       },

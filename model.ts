@@ -11,6 +11,7 @@ WITH captured AS (
     i.item->>'actor' AS actor,
     i.item->>'account' AS account,
     i.item->>'session' AS session,
+    i.item->>'channel' AS channel, i.item->>'plan' AS plan,
     i.item->>'anon' AS anon
   FROM events e
   CROSS JOIN LATERAL jsonb_array_elements(e.payload_data->'items')
@@ -31,14 +32,14 @@ WITH captured AS (
     AND o.actor NOT IN (SELECT l.anon FROM links l)
 ), resolved AS (
   SELECT c.id, c.name, c.at_ms, c.actor, coalesce(l.actor, c.actor) AS person,
-         c.account, c.session
+         c.account, c.session, c.channel, c.plan
   FROM captured c LEFT JOIN safe_links l ON c.actor = l.anon
 )`;
 
 // Match store.py. Ambiguous links, chains and cycles never merge people.
 // Apply a reporting window outside this query so later links can resolve earlier events.
 export const productEventsSql = `${resolved}
-SELECT r.id, r.name, r.at_ms, r.actor, r.person, r.account, r.session FROM resolved r`;
+SELECT r.id, r.name, r.at_ms, r.actor, r.person, r.account, r.session, r.channel, r.plan FROM resolved r`;
 
 const totals =
   "count(*) AS events, min(r.at_ms) AS first_ms, max(r.at_ms) AS last_ms";

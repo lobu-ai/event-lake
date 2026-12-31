@@ -54,6 +54,15 @@ class BridgeTests(unittest.TestCase):
         )
         self.assertIsNone(project(opted, b"one")["anon"])
 
+    def test_only_known_dimensions_can_leave_the_collector(self):
+        ok = project(self.event(channel="email", plan="pro"), b"one")
+        self.assertEqual((ok["channel"], ok["plan"]), ("email", "pro"))
+        bad = project(
+            self.event(channel="alice@example.test", plan={"name": "paid"}), b"one"
+        )
+        self.assertNotIn("channel", bad)
+        self.assertNotIn("plan", bad)
+
     def test_partial_failure_and_restart(self):
         self.store.add([self.event() for _ in range(102)])
         self.api.send.side_effect = [None, TimeoutError()]

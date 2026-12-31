@@ -1,41 +1,26 @@
-import { defineView, sql, useQuery } from "@lobu/views";
+import { defineView, sql, useHost, useQuery } from "@lobu/views";
 import { useState } from "react";
+import {
+  colors,
+  fmt,
+  pct,
+  short,
+  FunnelPlot,
+  Heatmap,
+  Icon,
+  Spark,
+  TimePlot,
+} from "./charts.tsx";
+import { styles } from "./styles.ts";
 
 export const view = defineView({
   key: "activation",
-  name: "Activation",
-  description:
-    "Follow product events through signup, activation and day-seven retention.",
+  name: "Product overview",
   attach: [{ workspace: true }],
+  description:
+    "Track people, sessions and conversion. Open an insight to investigate a change.",
 });
 
-type Window = {
-  demo: boolean;
-  as_of: string;
-  start: string;
-  end: string;
-  events: number;
-  people: number;
-  accounts: number;
-  sessions: number;
-  steps: string[];
-  stages: number[];
-  daily: { day: string; people: number; events: number }[];
-  top: { name: string; count: number }[];
-  retention: { day: string; eligible: number; returned: number }[];
-  mirror: boolean;
-  pending: number;
-};
-type Recent = {
-  item: {
-    id: string;
-    name: string;
-    at_ms: number;
-    actor: string;
-    session: string | null;
-    account: string | null;
-  };
-};
 const periods = {
   today: "Today",
   yesterday: "Yesterday",
@@ -43,353 +28,313 @@ const periods = {
   month: "30 days",
 };
 type Period = keyof typeof periods;
-const n = (x: number) => x.toLocaleString("en-US");
-const pct = (a: number, b: number) =>
-  b ? ((100 * a) / b).toFixed(1).replace(/\.0$/, "") + "%" : "—";
-const date = (day: string) =>
-  new Date(day + "T00:00:00Z").toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
+const metrics = {
+  people: "Unique users",
+  events: "Total events",
+  sessions: "Sessions",
+  accounts: "Active groups",
+};
+type Metric = keyof typeof metrics;
+type PeriodData = Record<Metric, number> & {
+  demo: boolean;
+  start: string;
+  end: string;
+  as_of: string;
+  steps: string[];
+  stages: number[];
+  mirror: boolean;
+  pending: number;
+  daily: (Record<Metric, number> & { day: string })[];
+  top: { name: string; count: number }[];
+  cohorts: {
+    day: string;
+    size: number;
+    d1: number | null;
+    d3: number | null;
+    d7: number | null;
+    d14: number | null;
+  }[];
+  retention: { day: string; eligible: number; returned: number }[];
+};
+const metricKeys = Object.keys(metrics) as Metric[];
+const periodKeys = Object.keys(periods) as Period[];
 
-function Traffic({ data }: { data: Window }) {
-  const [metric, setMetric] = useState<"people" | "events">("people");
-  const [hover, setHover] = useState<number | null>(null);
-  const point = data.daily[hover ?? -1] ?? data.daily[data.daily.length - 1];
-  const high = Math.max(1, ...data.daily.map((d) => d[metric]));
-  return (
-    <section>
-      <div className="line">
-        <h2>Daily activity</h2>
-        <div className="switch">
-          {(["people", "events"] as const).map((k) => (
-            <button
-              key={k}
-              aria-pressed={metric === k}
-              onClick={() => setMetric(k)}
-            >
-              {k === "people" ? "People" : "Events"}
-            </button>
-          ))}
-        </div>
-      </div>
-      <p>
-        {date(point.day)} ·{" "}
-        <strong>
-          {n(point[metric])} {metric}
-        </strong>
-      </p>
-      <div className="chart" onMouseLeave={() => setHover(null)}>
-        {data.daily.map((d, i) => (
-          <button
-            key={d.day}
-            aria-label={date(d.day) + " · " + d[metric] + " " + metric}
-            onFocus={() => setHover(i)}
-            onBlur={() => setHover(null)}
-            onMouseEnter={() => setHover(i)}
-            onClick={() => setHover(i)}
-            style={{ opacity: hover === null || hover === i ? 1 : 0.52 }}
-          >
-            <i style={{ height: (100 * d[metric]) / high + "%" }} />
-          </button>
-        ))}
-      </div>
-      <div className="line note">
-        <span>{date(data.start)}</span>
-        {data.start !== data.end && <span>{date(data.end)}</span>}
-      </div>
-    </section>
-  );
-}
-function Funnel({ data }: { data: Window }) {
-  const [a, b, c] = data.stages;
-  const i = a - b >= b - c ? 0 : 1;
-  return (
-    <section>
-      <div className="line">
-        <h2>Activation funnel</h2>
-        <strong className="rate">{pct(c, a)}</strong>
-      </div>
-      <p>People reaching each step in order</p>
-      {data.steps.map((name, j) => (
-        <div key={j} className="stage">
-          <div className="line">
-            <span>
-              {j + 1} &nbsp; {name}
-            </span>
-            <strong>
-              {n(data.stages[j])} <small>{pct(data.stages[j], a)}</small>
-            </strong>
-          </div>
-          <div className="track">
-            <i style={{ width: (a ? (100 * data.stages[j]) / a : 0) + "%" }} />
-          </div>
-        </div>
-      ))}
-      <p className="finding">
-        {!a ? (
-          "No one entered this funnel."
-        ) : a === c ? (
-          "Everyone who entered completed all three steps."
-        ) : (
-          <>
-            <b>{n(data.stages[i] - data.stages[i + 1])} people</b> stopped
-            between {data.steps[i]} and {data.steps[i + 1]} in this window.
-          </>
-        )}
-      </p>
-    </section>
-  );
-}
-function Retention({ data }: { data: Window }) {
-  const eligible = data.retention.reduce((s, r) => s + r.eligible, 0);
-  const returned = data.retention.reduce((s, r) => s + r.returned, 0);
-  return (
-    <section>
-      <div className="line">
-        <h2>Day 7 retention</h2>
-        <strong className="rate">{pct(returned, eligible)}</strong>
-      </div>
-      <p>
-        {eligible ? (
-          <>
-            <strong>
-              {n(returned)} of {n(eligible)}
-            </strong>{" "}
-            people recorded <b>{data.steps[2]}</b> exactly seven UTC days after
-            their first <b>{data.steps[0]}</b>.
-          </>
-        ) : (
-          "No eligible cohorts. The full seventh UTC day must have ended."
-        )}
-      </p>
-      {eligible > 0 && (
-        <div className="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>First step</th>
-                <th>Returned</th>
-                <th>Rate</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...data.retention].reverse().map((r) => (
-                <tr key={r.day}>
-                  <td>{date(r.day)}</td>
-                  <td>
-                    {r.returned} / {r.eligible}
-                  </td>
-                  <td>{pct(r.returned, r.eligible)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
-function Stream() {
-  // Expand at most 12 recent batches, regardless of the length of the log.
-  const q = useQuery<Recent[]>(sql`
-    WITH recent AS (
-      SELECT id, payload_data FROM events
-      WHERE connector_key='webhook:lake-input' AND semantic_type='product_event_batch'
-      ORDER BY id DESC LIMIT 12
-    )
-    SELECT x.item FROM recent r CROSS JOIN LATERAL
-      jsonb_array_elements(r.payload_data->'items') WITH ORDINALITY AS x(item,pos)
-    ORDER BY r.id DESC, x.pos DESC LIMIT 12`);
-  if (q.error || q.truncated || q.truncatedColumns?.length)
-    return (
-      <p role="alert">
-        Event stream unavailable. Check the lake-input connection.
-      </p>
-    );
-  return (
-    <section>
-      <div className="line">
-        <h2>Latest deliveries</h2>
-        <button onClick={q.refetch}>Refresh stream</button>
-      </div>
-      <p>
-        Latest 12 events received by Lobu, across all dates. Times show when
-        events occurred. IDs are shortened pseudonyms.
-      </p>
-      {!q.data ? (
-        <p>Reading events…</p>
-      ) : !q.data.length ? (
-        <p>Waiting for the first batch.</p>
-      ) : (
-        <div className="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Event</th>
-                <th>UTC time</th>
-                <th>Actor</th>
-                <th>Account</th>
-                <th>Session</th>
-              </tr>
-            </thead>
-            <tbody>
-              {q.data.map(({ item }, i) => (
-                <tr key={i}>
-                  <td>{item.name}</td>
-                  <td>
-                    {new Date(item.at_ms)
-                      .toISOString()
-                      .slice(5, 19)
-                      .replace("T", " ")}
-                  </td>
-                  {[item.actor, item.account, item.session].map((v, j) => (
-                    <td key={j}>
-                      <code>{v?.slice(0, 8) ?? "—"}</code>
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
-
-export default function Activation() {
-  const [period, choose] = useState<Period>("month");
-  const [stream, show] = useState(false);
-  const q = useQuery<{ slug: string; metadata: Window }[]>(sql`
+export default function Dashboard() {
+  const [period, select] = useState<Period>("month");
+  const range = { today: "1", yesterday: "yesterday", week: "7", month: "30" }[
+    period
+  ];
+  const [metric, choose] = useState<Metric>("people");
+  const [bars, display] = useState(false);
+  const [failure, failed] = useState(false);
+  const { openLink } = useHost();
+  const link = (href: string) => {
+    failed(false);
+    void openLink(href).catch(() => failed(true));
+  };
+  const q = useQuery<{ slug: string; metadata: PeriodData }[]>(sql`
     SELECT slug,metadata FROM entities WHERE entity_type='lake-window'
-    AND slug IN ('lake-today','lake-yesterday','lake-week','lake-month') LIMIT 4`);
+    AND slug IN ('lake-today','lake-week','lake-month','lake-yesterday') LIMIT 4`);
+  const review = useQuery<{ metadata: { day: string; finding: string } }[]>(sql`
+   SELECT metadata FROM entities WHERE entity_type='lake-review' ORDER BY slug DESC LIMIT 1`);
+  const data = q.data?.find((r) => r.slug === "lake-" + period)?.metadata;
   if (q.error || q.truncated || q.truncatedColumns?.length)
     return (
       <p role="alert">
-        Incomplete activity data. Check the Event Lake sync.{" "}
+        Incomplete dashboard data. Check the Event Lake sync.{" "}
         <button onClick={q.refetch}>Retry</button>
       </p>
     );
-  const data = q.data?.find((r) => r.slug === "lake-" + period)?.metadata;
   if (!data)
     return (
-      <p>
-        {q.loading
-          ? "Reading product activity…"
-          : "Waiting for the first Event Lake sync."}{" "}
-        <button onClick={q.refetch}>Refresh</button>
-      </p>
+      <main className="lake">
+        <style>{styles}</style>
+        <p className="panel">
+          {q.loading
+            ? "Loading product activity…"
+            : "Waiting for the collector to finish syncing."}{" "}
+          <button onClick={q.refetch}>Refresh</button>
+        </p>
+      </main>
     );
+  const [a, b, c] = data.stages;
+  // Keep incomplete days out of the denominator even if a numeric field was defaulted in transit.
+  const dayMs = 86_400_000;
+  const complete = Math.floor((Date.parse(data.as_of) + 1) / dayMs);
+  const offsets = [1, 3, 7, 14];
+  const loss = a - b >= b - c ? 0 : 1;
+  const eligible = data.retention.reduce((s, r) => s + r.eligible, 0);
+  const returned = data.retention.reduce((s, r) => s + r.returned, 0);
+  const values = data.daily.map((d) => d[metric]);
+  const color = colors[metricKeys.indexOf(metric)];
+  const lastReview = review.data?.[0]?.metadata;
   return (
-    <main>
-      <style>{styles}</style>
-      <div className="line head">
-        <div>
-          <div className="eyebrow">
-            EVENT LAKE {data.demo && <span>Synthetic demo</span>}
-          </div>
-          <h1>Product activity</h1>
+    <main className="lake">
+      <style>
+        {styles +
+          `
+ .badge-icon{color:#cf630f;background:#fff0dc;display:grid;place-items:center;height:32px;width:32px;border-radius:7px}
+ .overview-name{gap:10px}.period{display:flex;align-items:center;border:1px solid #d7d8d3;border-radius:7px;background:#fff;padding:2px;max-width:100%}
+ .period button{border:none;background:none;box-shadow:none;color:#646664;padding:0 10px;height:27px;font-size:12px}.period button[aria-pressed=true]{color:#1941bf;background:#e9eeff;font-weight:610}
+ .period button:hover{background:#f3f4f7}.herofoot{margin:15px 0 6px}.introline{gap:14px;margin-bottom:17px}
+ .smallnum{font-size:12px;font-weight:550;background:#eef3ff;color:#2552ca;border-radius:4px;padding:3px 7px}
+ @media(max-width:425px){.period button{padding:0 6px}.overview-name .chip{display:none}.introline{gap:6px}}
+ `}
+      </style>
+      <header className="titlebar">
+        <div className="pair overview-name">
+          <span className="badge-icon">
+            <Icon name="grid" size={19} />
+          </span>
+          <h1>Product overview</h1>
+          {data.demo && <span className="chip">Demo data</span>}
         </div>
-        <div className="switch">
-          <button aria-pressed={!stream} onClick={() => show(false)}>
-            Overview
-          </button>
-          <button aria-pressed={stream} onClick={() => show(true)}>
+        <div className="actions">
+          <button onClick={() => link("event-explorer")}>
+            <Icon name="list" />
             Event stream
+          </button>
+          <button
+            className="primary"
+            onClick={() => link("insights?days=" + range)}
+          >
+            <Icon name="plus" />
+            New insight
+          </button>
+        </div>
+      </header>
+      <div className="row introline">
+        <div className="pair">
+          <div className="period">
+            {periodKeys.map((p) => (
+              <button
+                key={p}
+                aria-pressed={period === p}
+                onClick={() => select(p)}
+              >
+                {periods[p]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="pair muted">
+          <Icon name="calendar" size={14} />
+          {data.start === data.end
+            ? short(data.end)
+            : short(data.start) + " – " + short(data.end)}{" "}
+          · {data.as_of.slice(11, 16)} UTC
+          <button
+            className="sq small"
+            title="Refresh"
+            aria-label="Refresh"
+            onClick={() => {
+              q.refetch();
+              review.refetch();
+            }}
+          >
+            <Icon name="refresh" size={14} />
           </button>
         </div>
       </div>
-      {stream ? (
-        <Stream />
+      {failure && (
+        <p role="alert">
+          Open Insights or Event explorer in the workspace sidebar.
+        </p>
+      )}
+      <div className="tilegrid">
+        {metricKeys.map((m, i) => (
+          <button
+            aria-pressed={m === metric}
+            key={m}
+            className="panel tile"
+            onClick={() => choose(m)}
+          >
+            <span className="muted">
+              <Icon name={m === "events" ? "event" : m} size={14} />
+              {metrics[m]}
+            </span>
+            <strong data-metric={m}>{fmt(data[m])}</strong>
+            <Spark values={data.daily.map((d) => d[m])} color={colors[i]} />
+          </button>
+        ))}
+      </div>
+      {!data.events ? (
+        <section className="panel empty">
+          No events in this period. Try a wider range or send a capture to the
+          collector.
+        </section>
       ) : (
         <>
-          <div className="line bar">
-            <div className="switch">
-              {(Object.keys(periods) as Period[]).map((k) => (
-                <button
-                  key={k}
-                  onClick={() => choose(k)}
-                  aria-pressed={period === k}
+          <div className="duo">
+            <section className="panel">
+              <div className="row">
+                <h2>
+                  {metric === "people"
+                    ? "Daily active users"
+                    : metrics[metric] + " by day"}
+                </h2>
+                <select
+                  className="small"
+                  aria-label="Chart type"
+                  value={bars ? "bars" : "line"}
+                  onChange={(e) => display(e.target.value === "bars")}
                 >
-                  {periods[k]}
-                </button>
-              ))}
-            </div>
-            <button className="updated" onClick={q.refetch}>
-              {date(data.end)} · {data.as_of.slice(11, 16)} UTC &nbsp; ↻
-            </button>
-          </div>
-          <div className="totals">
-            {(["events", "people", "accounts", "sessions"] as const).map(
-              (k) => (
-                <div key={k}>
-                  {k}
-                  <strong data-metric={k}>{n(data[k])}</strong>
-                </div>
-              ),
-            )}
-          </div>
-          {!data.events ? (
-            <p>
-              There are no events for this period. Send a capture or choose
-              another window.
-            </p>
-          ) : (
-            <div className="grid">
-              <Funnel data={data} />
-              <Traffic data={data} key={period} />
-              <section>
-                <h2>Top events</h2>
-                <p>All occurrences, including identity events</p>
-                <div className="scroll">
-                  {data.top.map((e) => (
-                    <div key={e.name} className="line event">
-                      <span>{e.name}</span>
-                      <strong>{n(e.count)}</strong>
-                    </div>
-                  ))}
-                </div>
-              </section>
-              {period === "month" ? (
-                <Retention data={data} />
-              ) : (
-                <section>
-                  <h2>Day 7 retention</h2>
-                  <p>
-                    These cohorts are too recent to measure a full seventh day.
-                  </p>
-                  <button onClick={() => choose("month")}>
-                    See 30-day cohorts →
+                  <option value="line">Line chart</option>
+                  <option value="bars">Bar chart</option>
+                </select>
+              </div>
+              <TimePlot
+                days={data.daily.map((d) => d.day)}
+                series={[{ label: metrics[metric], values, color }]}
+                bars={bars}
+              />
+            </section>
+            <section className="panel">
+              <div className="row">
+                <h2>Activation funnel</h2>
+                <div className="pair">
+                  <span className="smallnum">{pct(c, a)} converted</span>
+                  <button
+                    title="Explore funnel"
+                    className="plain small"
+                    aria-label="Explore funnel"
+                    onClick={() => link("insights?kind=Funnels&days=" + range)}
+                  >
+                    <Icon name="arrow" />
                   </button>
-                </section>
-              )}
-            </div>
-          )}
-          <p className="note">
-            Collector totals ·{" "}
-            {period === "yesterday"
-              ? "Closed UTC day"
-              : "Includes today so far"}{" "}
-            · Accounts and sessions require IDs ·{" "}
-            {data.mirror
-              ? "S3 Tables queue " + n(data.pending)
-              : "S3 Tables off"}
-          </p>
+                </div>
+              </div>
+              <FunnelPlot steps={data.steps} counts={data.stages} />
+              <p className="fsummary">
+                {!a ? (
+                  "No one entered this funnel."
+                ) : c === a ? (
+                  "All entrants converted."
+                ) : (
+                  <>
+                    <b>
+                      {fmt(data.stages[loss] - data.stages[loss + 1])} users
+                    </b>{" "}
+                    dropped between {data.steps[loss]} and{" "}
+                    {data.steps[loss + 1]}.
+                  </>
+                )}
+              </p>
+            </section>
+          </div>
+          <div className="duo">
+            <section className="panel">
+              <div className="row">
+                <h2>Retention by cohort</h2>
+                {eligible > 0 && (
+                  <span
+                    className="smallnum"
+                    title={returned + " of " + eligible + " eligible users"}
+                  >
+                    Day 7 retention · {pct(returned, eligible)}
+                  </span>
+                )}
+              </div>
+              <p className="muted" style={{ margin: "5px 0 7px" }}>
+                First {data.steps[0]} → {data.steps[2]} on the specified day.
+                Dashes mark incomplete days.
+              </p>
+              <Heatmap
+                compact
+                offsets={offsets}
+                cohorts={(data.cohorts ?? []).map((d) => ({
+                  day: d.day,
+                  size: d.size,
+                  values: [d.d1, d.d3, d.d7, d.d14].map((n, i) =>
+                    Date.parse(d.day) / dayMs + offsets[i] < complete
+                      ? (n ?? null)
+                      : null,
+                  ),
+                }))}
+              />
+            </section>
+            <section className="panel">
+              <div className="row">
+                <h2>Top events</h2>
+                <span className="muted">Occurrences</span>
+              </div>
+              <div className="scroll" style={{ maxHeight: 292, marginTop: 10 }}>
+                {data.top.map((e, i) => (
+                  <div key={e.name} className="toprow">
+                    <span title={e.name}>{e.name}</span>
+                    <div className="topbar">
+                      <i
+                        style={{
+                          width: pct(e.count, data.top[0].count),
+                          background: colors[i % colors.length],
+                        }}
+                      />
+                    </div>
+                    <b className="num">{fmt(e.count)}</b>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
         </>
       )}
+      {lastReview && (
+        <section className="panel">
+          <h3>Daily review · {short(lastReview.day)}</h3>
+          <p>{lastReview.finding}</p>
+        </section>
+      )}
+      <div className="row muted herofoot">
+        <span>
+          {period === "yesterday" ? "Closed UTC day" : "Includes today so far"}{" "}
+          · Groups and sessions require explicit IDs.
+        </span>
+        <span>
+          {data.mirror
+            ? "S3 Tables · " + fmt(data.pending) + " queued"
+            : "Local workspace"}
+        </span>
+      </div>
     </main>
   );
 }
-
-const styles = `
-*{box-sizing:border-box}body{margin:0}main{--ink:#152e2b;--soft:#59716b;--green:#00775e;--line:#dce5e1;max-width:1180px;margin:auto;background:white;padding:clamp(12px,3vw,32px);color:var(--ink);font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.line{display:flex;align-items:center;justify-content:space-between;gap:8px}.head,.bar{flex-wrap:wrap}.head{margin-bottom:20px}.bar{margin-bottom:14px}.eyebrow{font-size:11px;letter-spacing:2px;font-weight:750;color:var(--green)}.eyebrow span{margin-left:8px;background:#edf5ed;padding:3px 6px;letter-spacing:0;font-weight:550}
-h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,34px);letter-spacing:-1.3px;line-height:1.18;margin-top:7px}h2{font-size:17px;letter-spacing:-.5px;font-weight:650}p,.note,small,.updated{font-size:13px;color:var(--soft)}p{margin:6px 0 14px}strong,b{font-weight:650}button{font:inherit;font-size:13px;color:var(--soft);border:0;border-radius:5px;background:transparent;padding:7px 10px;cursor:pointer}button:hover{background:#dfeee7;color:var(--ink)}button:focus-visible{outline:2px solid #ad5600}.switch{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:7px;background:#f2f5f3}.switch button[aria-pressed=true]{color:white;background:#164e41}
-.totals{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:10px;margin-bottom:14px;background:#f7faf8;padding:16px 0}.totals div{text-transform:capitalize;color:var(--soft);padding:0 18px;border-right:1px solid var(--line)}.totals div:last-child{border:none}.totals strong{display:block;font-size:clamp(23px,3vw,31px);letter-spacing:-1px;color:var(--ink)}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}section{border:1px solid var(--line);border-radius:10px;padding:clamp(14px,2vw,21px)}.rate{color:var(--green);font-size:21px;letter-spacing:-.7px}.stage{margin-top:14px}.stage strong{white-space:nowrap}.stage small{display:inline-block;width:58px;text-align:right;font-weight:450}.track{height:10px;background:#edf3f1;margin-top:5px;border-radius:2px}.track i,.chart i{display:block;background:var(--green);height:100%;border-radius:2px}.finding{margin:18px 0 0;background:#f8f5ed;padding:10px 12px;border-left:3px solid #c58734;color:#624717}
-.chart{height:168px;border-bottom:1px solid var(--line);display:flex;justify-content:center;gap:clamp(1px,.3vw,5px);margin:18px 0 9px;background:repeating-linear-gradient(to top,transparent 0,transparent 41px,#edf3f1 41px,#edf3f1 42px)}.chart button{flex:1;min-width:0;max-width:48px;display:flex;align-items:end;padding:0}.chart i{width:100%;background:#47817a;border-radius:2px 2px 0 0}.chart button:last-child i{background:#cf8635}
-.scroll{max-height:246px;overflow:auto}table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap}td,th{padding:9px 6px;font-size:13px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}th{position:sticky;top:0;background:white;color:var(--soft);font-weight:500}.event{border-bottom:1px solid var(--line);padding:9px 0}.note{margin-bottom:0}
-@media(max-width:710px){.grid{grid-template-columns:1fr}.totals{grid-template-columns:1fr 1fr;row-gap:12px}.totals div:nth-child(even){border:none}.switch button{padding:6px 8px}.updated{padding-left:0}.chart{height:126px}}@media(max-width:370px){.switch button{font-size:12px;padding:6px}.line:not(.stage .line){flex-wrap:wrap}}
-`;

@@ -106,6 +106,14 @@ class Gateway:
                 )
 
 
+# Only deliberately coarse, known category labels are eligible. Never pass
+# arbitrary property values, URLs or search strings into the workspace.
+DIMENSIONS = {
+    "channel": ("search", "direct", "partner", "social", "email", "paid", "referral"),
+    "plan": ("free", "trial", "pro", "team", "business", "enterprise"),
+}
+
+
 def project(row, salt):
     def tag(kind, value):
         if isinstance(value, str) and value.strip(" \t\n\v\r\f"):
@@ -114,6 +122,11 @@ def project(row, salt):
 
     props = json.loads(row["properties"])
     return {
+        **{
+            key: props[key]
+            for key, values in DIMENSIONS.items()
+            if props.get(key) in values
+        },
         "id": tag("event", row["event_id"]),
         "name": row["event_name"],
         "at_ms": row["occurred_ms"],
